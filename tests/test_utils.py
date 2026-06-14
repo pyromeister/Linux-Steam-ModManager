@@ -1,7 +1,5 @@
 """Tests for lsmm.core.utils — game lookup helpers."""
 
-import pytest
-
 from lsmm.core.utils import find_game_by_nexus_domain
 
 

@@ -60,7 +60,6 @@ def test_modfolder_proton_documents_resolves_via_pfx(tmp_path, monkeypatch):
 
 def test_modfolder_mods_dir_override_beats_proton_documents(tmp_path, monkeypatch):
     from lsmm.engines.modfolder import ModFolderEngine
-    from lsmm.core import config as _cfg
     override_path = tmp_path / "custom_mods"
     monkeypatch.setattr("lsmm.engines.modfolder.find_library_for_app", lambda _: tmp_path)
     monkeypatch.setattr(
