@@ -203,6 +203,10 @@ class ModFolderEngine(BaseEngine):
         self.game_root = steam_lib / "steamapps/common" / subdir
         mods_rel = profile.get("modfolder", {}).get("mods_dir", "Mods")
         self.mods_dir = self.game_root / mods_rel
+        proton_docs = profile.get("modfolder", {}).get("proton_documents")
+        if proton_docs:
+            proton_pfx = steam_lib / f"steamapps/compatdata/{app_id}/pfx"
+            self.mods_dir = proton_pfx / "drive_c/users/steamuser/Documents" / proton_docs
         ov = get_path_overrides(str(app_id))
         if ov.get("game_root"):
             self.game_root = Path(ov["game_root"])
