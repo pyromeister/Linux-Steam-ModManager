@@ -1,0 +1,15 @@
+{
+  "name": "Cyberpunk 2077",
+  "steam_app_id": "1091500",
+  "engine": "red4",
+  "game_exe": "bin/x64/Cyberpunk2077.exe",
+  "install_subdir": "Cyberpunk 2077",
+  "nexus_domain": "cyberpunk2077",
+  "proton": true,
+  "red4ext": {
+    "github_repo": "WopsS/RED4ext"
+  },
+  "redmod": {
+    "executable": "tools/redmod/bin/redMod.exe"
+  }
+}

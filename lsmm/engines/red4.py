@@ -1,0 +1,776 @@
+"""RED4 engine support for Cyberpunk 2077.
+
+RED4 mods use several game-root-relative locations (RED4ext, ArchiveXL,
+redscript, CET and REDmod), so this engine normalizes archives into one
+canonical staged tree and deploys that tree at the game root.
+"""
+
+import json
+import logging
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from lsmm.core import installer as installer_core
+
+from lsmm.core.config import (
+    _patch_launch_option,
+    find_library_for_app,
+    get_path_overrides,
+    get_steam_root,
+)
+from lsmm.core.installer import (
+    ConflictError,
+    cache_archive,
+    extract,
+    load_manifest,
+    record_install,
+    remove_from_manifest,
+    safe_archive_member_path,
+    save_manifest,
+    temp_extract_dir,
+)
+from lsmm.core.staging import (
+    deploy_mod,
+    get_mod_staging_dir,
+    is_staged,
+    remove_staged_mod,
+    staged_files,
+    undeploy_mod,
+)
+from lsmm.engines.base import BaseEngine
+
+logger = logging.getLogger(__name__)
+
+RED4EXT_API = "https://api.github.com/repos/{repo}/releases/latest"
+USER_AGENT = "linux-mod-manager/1.0"
+_CANONICAL_ROOTS = {"archive", "bin", "engine", "mods", "r6", "red4ext", "tools"}
+_OVERRIDE_RE = re.compile(r'WINEDLLOVERRIDES=(?P<quote>["\']?)(?P<value>[^"\'\s]*)(?P=quote)')
+MAX_RELEASE_METADATA = 2 * 1024 * 1024
+MAX_FRAMEWORK_DOWNLOAD = 256 * 1024 * 1024
+MAX_FRAMEWORK_MEMBERS = 10_000
+MAX_FRAMEWORK_MEMBER_SIZE = 512 * 1024 * 1024
+MAX_FRAMEWORK_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
+
+
+def merge_wine_dll_overrides(options: str, dlls: tuple[str, ...]) -> str:
+    """Merge native,builtin DLL overrides into Steam options without losing them."""
+    options = options.strip()
+    match = _OVERRIDE_RE.search(options)
+    entries: list[str] = []
+    if match:
+        entries = [item for item in match.group("value").split(";") if item]
+    names = {item.split("=", 1)[0].lower() for item in entries}
+    for dll in dlls:
+        if dll.lower() not in names:
+            entries.append(f"{dll}=n,b")
+    assignment = f'WINEDLLOVERRIDES="{";".join(entries)}"'
+    if match:
+        return options[:match.start()] + assignment + options[match.end():]
+    if not options:
+        return f"{assignment} %command%"
+    command_at = options.find("%command%")
+    if command_at >= 0:
+        return f"{options[:command_at]}{assignment} {options[command_at:]}".strip()
+    return f"{assignment} {options}"
+
+
+def _launch_option_from_vdf(content: str, app_id: str) -> str:
+    """Read an app's LaunchOptions from the small VDF subset LSMM writes."""
+    lines = content.splitlines()
+    in_app = False
+    depth = 0
+    for line in lines:
+        stripped = line.strip()
+        if not in_app and stripped == f'"{app_id}"':
+            in_app = True
+            continue
+        if not in_app:
+            continue
+        if stripped == "{":
+            depth += 1
+            continue
+        if stripped == "}":
+            depth -= 1
+            if depth <= 0:
+                break
+        if depth and '"LaunchOptions"' in stripped:
+            match = re.match(r'^"LaunchOptions"\s+"(.*)"$', stripped)
+            if match:
+                return match.group(1).replace(r'\"', '"').replace(r'\\', '\\')
+    return ""
+
+
+class RED4Engine(BaseEngine):
+    has_load_order = False
+    has_script_extender = False
+    has_activation_toggle = True
+    has_framework_setup = True
+    supports_staging = True
+    framework_name = "RED4ext"
+
+    def __init__(self, profile: dict):
+        super().__init__(profile)
+        app_id = str(profile["steam_app_id"])
+        steam_lib = find_library_for_app(app_id) or (Path.home() / ".local/share/Steam")
+        self.game_root = steam_lib / "steamapps/common" / profile["install_subdir"]
+        override = get_path_overrides(app_id)
+        if override.get("game_root"):
+            self.game_root = Path(override["game_root"])
+        self.paths = self
+
+    @property
+    def framework_config(self) -> dict:
+        return self.profile.get("red4ext", {})
+
+    def verify(self) -> list[str]:
+        warnings = []
+        if not self.game_root.exists():
+            warnings.append(f"Game not found: {self.game_root}")
+        if not self.is_framework_installed():
+            warnings.append("RED4ext is not installed")
+        return warnings
+
+    def is_framework_installed(self) -> bool:
+        core = self.game_root / "red4ext/red4ext.dll"
+        proxies = (
+            self.game_root / "bin/x64/version.dll",
+            self.game_root / "bin/x64/winmm.dll",
+        )
+        return core.is_file() and any(proxy.is_file() for proxy in proxies)
+
+    def setup_launch(self) -> str:
+        """Automatically merge RED4ext's version/winmm overrides into Steam."""
+        if not self.is_framework_installed():
+            raise RuntimeError("RED4ext is not installed — install it first")
+        steam_root = get_steam_root()
+        if steam_root is None:
+            raise RuntimeError("Steam root was not found; cannot configure RED4ext DLL overrides")
+        app_id = str(self.profile["steam_app_id"])
+        userdata = steam_root / "userdata"
+        merged_options = []
+        if userdata.exists():
+            for localconfig in userdata.glob("*/config/localconfig.vdf"):
+                try:
+                    content = localconfig.read_text(encoding="utf-8", errors="replace")
+                    if f'"{app_id}"' not in content:
+                        continue
+                    existing = _launch_option_from_vdf(content, app_id)
+                    merged = merge_wine_dll_overrides(existing, ("version", "winmm"))
+                    # KeyValues requires embedded quotes/backslashes to be escaped.
+                    vdf_value = merged.replace("\\", "\\\\").replace('"', r'\"')
+                    patched = _patch_launch_option(content, app_id, vdf_value)
+                    if patched != content:
+                        localconfig.write_text(patched, encoding="utf-8")
+                    merged_options.append(merged)
+                except OSError:
+                    logger.warning("Could not update Steam launch options in %s", localconfig)
+        if not merged_options:
+            raise RuntimeError(
+                "No Steam localconfig.vdf was updated; start Steam once and retry"
+            )
+        return merged_options[0]
+
+    @staticmethod
+    def _read_limited(response, limit: int, label: str) -> bytes:
+        """Read an HTTP body without trusting Content-Length."""
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise RuntimeError(f"{label} exceeds download limit of {limit} bytes")
+        return data
+
+    @staticmethod
+    def _extract_framework_zip(archive: zipfile.ZipFile, destination: Path) -> None:
+        """Validate and stream a RED4ext zip within explicit resource limits."""
+        members = archive.infolist()
+        if len(members) > MAX_FRAMEWORK_MEMBERS:
+            raise ValueError(f"archive has too many members ({len(members)})")
+        total = 0
+        for member in members:
+            safe_archive_member_path(destination, member.filename)
+            if stat.S_ISLNK(member.external_attr >> 16):
+                raise ValueError(f"archive member is a symlink: {member.filename!r}")
+            if member.file_size > MAX_FRAMEWORK_MEMBER_SIZE:
+                raise ValueError(f"archive member exceeds size limit: {member.filename!r}")
+            total += member.file_size
+            if total > MAX_FRAMEWORK_TOTAL_SIZE:
+                raise ValueError("archive total uncompressed size exceeds limit")
+
+        actual_total = 0
+        for member in members:
+            target = safe_archive_member_path(destination, member.filename)
+            if member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            member_total = 0
+            with archive.open(member) as source, target.open("wb") as output:
+                while True:
+                    chunk = source.read(65536)
+                    if not chunk:
+                        break
+                    member_total += len(chunk)
+                    actual_total += len(chunk)
+                    if member_total > MAX_FRAMEWORK_MEMBER_SIZE:
+                        raise ValueError(
+                            f"archive member exceeds size limit: {member.filename!r}"
+                        )
+                    if actual_total > MAX_FRAMEWORK_TOTAL_SIZE:
+                        raise ValueError("archive total uncompressed size exceeds limit")
+                    output.write(chunk)
+
+    def setup_framework(self, on_progress=None) -> str:
+        """Download and safely install the latest RED4ext GitHub release."""
+        repo = self.framework_config.get("github_repo", "WopsS/RED4ext")
+        request = urllib.request.Request(
+            RED4EXT_API.format(repo=repo),
+            headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                release = json.loads(self._read_limited(
+                    response, MAX_RELEASE_METADATA, "RED4ext release metadata"
+                ))
+        except (OSError, ValueError, urllib.error.HTTPError) as error:
+            raise RuntimeError(f"Could not query RED4ext releases: {error}") from error
+        version = release.get("tag_name", "unknown")
+        asset = next(
+            (item for item in release.get("assets", [])
+             if item.get("name", "").lower().endswith(".zip")
+             and "red4ext" in item.get("name", "").lower()),
+            None,
+        )
+        if asset is None:
+            raise RuntimeError(f"No RED4ext zip asset found in release {version}")
+
+        temp_file = tempfile.NamedTemporaryFile(prefix="lsmm_red4ext_", suffix=".zip", delete=False)
+        temp_zip = Path(temp_file.name)
+        temp_file.close()
+        installed = []
+        previous_files = {}
+        touched = []
+        old_manifest = load_manifest()
+        old_entry = old_manifest.get(self.framework_name, {})
+        old_owned = {
+            str(Path(filename).resolve(strict=False)): Path(filename)
+            for filename in old_entry.get("files", [])
+        }
+        backups = dict(old_entry.get("backups", {}))
+        new_backup_files = []
+        retired_backup_files = []
+        complete = False
+        try:
+            download = urllib.request.Request(
+                asset["browser_download_url"], headers={"User-Agent": USER_AGENT}
+            )
+            with urllib.request.urlopen(download, timeout=120) as response:
+                total = int(response.headers.get("Content-Length", 0))
+                if total > MAX_FRAMEWORK_DOWNLOAD:
+                    raise RuntimeError(
+                        f"RED4ext download is too large ({total} bytes; "
+                        f"limit {MAX_FRAMEWORK_DOWNLOAD})"
+                    )
+                downloaded = 0
+                with temp_zip.open("wb") as output:
+                    while True:
+                        chunk = response.read(65536)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > MAX_FRAMEWORK_DOWNLOAD:
+                            raise RuntimeError(
+                                "RED4ext download exceeds download limit of "
+                                f"{MAX_FRAMEWORK_DOWNLOAD} bytes"
+                            )
+                        output.write(chunk)
+                        if on_progress:
+                            on_progress(downloaded, total)
+            with temp_extract_dir() as extracted:
+                try:
+                    with zipfile.ZipFile(temp_zip) as archive:
+                        self._extract_framework_zip(archive, extracted)
+                except (ValueError, zipfile.BadZipFile) as error:
+                    raise RuntimeError(f"RED4ext archive is unsafe or invalid: {error}") from error
+                source = self._unwrap(extracted)
+                self.game_root.mkdir(parents=True, exist_ok=True)
+                source_files = [item for item in source.rglob("*") if item.is_file()]
+                destinations = []
+                for src in source_files:
+                    relative = src.relative_to(source)
+                    destination = self._safe_destination(relative)
+                    if destination.is_symlink() or (
+                        destination.exists() and not destination.is_file()
+                    ):
+                        raise RuntimeError(
+                            f"Unsafe framework destination symlink or non-file: {destination}"
+                        )
+                    destinations.append((src, relative, destination))
+                backup_base = (
+                    installer_core.BACKUPS_DIR
+                    / self.profile.get("slug", "cyberpunk_2077")
+                    / self.framework_name
+                )
+                new_owned = {
+                    str(destination.resolve(strict=False))
+                    for _, _, destination in destinations
+                }
+                for src, relative, destination in destinations:
+                    if destination not in previous_files:
+                        previous_files[destination] = None
+                        touched.append(destination)
+                    if destination.is_file():
+                        previous_files[destination] = (
+                            destination.read_bytes(), destination.stat().st_mode
+                        )
+                        destination_key = str(destination.resolve())
+                        if destination_key not in old_owned and destination_key not in backups:
+                            backup = backup_base / relative
+                            backup.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(destination, backup)
+                            backups[destination_key] = str(backup)
+                            new_backup_files.append(backup)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, destination)
+                    installed.append(destination)
+
+                for destination_key, old_destination in old_owned.items():
+                    if destination_key in new_owned:
+                        continue
+                    try:
+                        relative = old_destination.absolute().relative_to(
+                            self.game_root.absolute()
+                        )
+                    except ValueError as error:
+                        raise RuntimeError(
+                            f"Unsafe old framework path outside game root: {old_destination}"
+                        ) from error
+                    destination = self._safe_destination(relative)
+                    if destination.is_symlink() or (
+                        destination.exists() and not destination.is_file()
+                    ):
+                        raise RuntimeError(
+                            f"Unsafe old framework destination symlink or non-file: {destination}"
+                        )
+                    if destination not in previous_files:
+                        previous_files[destination] = None
+                        touched.append(destination)
+                    if destination.is_file():
+                        previous_files[destination] = (
+                            destination.read_bytes(), destination.stat().st_mode
+                        )
+                        destination.unlink()
+                    backup_name = backups.pop(destination_key, None)
+                    if backup_name:
+                        backup = Path(backup_name)
+                        if not backup.is_file():
+                            raise RuntimeError(f"Missing framework backup: {backup}")
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(backup, destination)
+                        retired_backup_files.append(backup)
+            record_install(
+                self.framework_name, temp_zip, installed,
+                game_slug=self.profile.get("slug"), backups=backups,
+                nexus_meta={"source": "github", "version": version},
+            )
+            self.setup_launch()
+            complete = True
+            return version
+        except RuntimeError:
+            raise
+        except Exception as error:
+            raise RuntimeError(f"RED4ext installation failed: {error}") from error
+        finally:
+            if not complete:
+                for destination in reversed(touched):
+                    destination.unlink(missing_ok=True)
+                    previous = previous_files.get(destination)
+                    if previous is not None:
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_bytes(previous[0])
+                        destination.chmod(previous[1])
+                    else:
+                        self._remove_empty_parents(destination.parent)
+                save_manifest(old_manifest)
+                for backup in new_backup_files:
+                    backup.unlink(missing_ok=True)
+            else:
+                for backup in retired_backup_files:
+                    try:
+                        backup.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not remove retired framework backup: %s", backup)
+            temp_zip.unlink(missing_ok=True)
+
+    def _remove_empty_parents(self, parent: Path) -> None:
+        """Remove empty installation directories without crossing the game root."""
+        try:
+            while parent != self.game_root and parent.is_relative_to(self.game_root):
+                if not parent.exists() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
+                parent = parent.parent
+        except OSError:
+            pass
+
+    @staticmethod
+    def _unwrap(root: Path) -> Path:
+        current = root
+        while True:
+            children = list(current.iterdir())
+            if len(children) != 1 or not children[0].is_dir():
+                return current
+            child = children[0]
+            if child.name.lower() in _CANONICAL_ROOTS:
+                # A release wrapper named RED4ext can contain canonical roots.
+                names = {item.name.lower() for item in child.iterdir()}
+                return child if names & _CANONICAL_ROOTS else current
+            current = child
+
+    @staticmethod
+    def _validate_mod_name(name: str) -> str:
+        if (
+            not name
+            or name in {".", ".."}
+            or name.casefold() == "red4ext"
+            or Path(name).is_absolute()
+            or "/" in name
+            or "\\" in name
+        ):
+            raise ValueError(f"Invalid mod name: {name!r}")
+        return name
+
+    def _safe_destination(self, relative: Path) -> Path:
+        """Return a lexical game destination only when symlinks cannot escape it."""
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"Unsafe destination outside game root: {relative}")
+        root = self.game_root.resolve(strict=False)
+        lexical = self.game_root / relative
+        current = self.game_root
+        for part in relative.parts[:-1]:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"Unsafe symlink in game destination: {current}")
+        resolved_parent = lexical.parent.resolve(strict=False)
+        if not resolved_parent.is_relative_to(root):
+            raise ValueError(f"Unsafe destination outside game root: {lexical}")
+        return lexical
+
+    def _is_own_deployment(self, game_slug: str, mod_name: str, relative: Path) -> bool:
+        destination = self.game_root / relative
+        expected = (get_mod_staging_dir(game_slug, mod_name) / relative).resolve(strict=False)
+        if destination.is_symlink():
+            try:
+                return destination.resolve(strict=False) == expected
+            except OSError:
+                return False
+        if destination.is_file() and expected.is_file():
+            import filecmp
+            try:
+                return filecmp.cmp(destination, expected, shallow=False)
+            except OSError:
+                return False
+        return False
+
+    def _deployment_conflicts(
+        self, staging_dir: Path, mod_name: str
+    ) -> list[tuple[str, str]]:
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        owners = {}
+        for owner, entry in load_manifest().items():
+            if owner == mod_name or entry.get("game") != game_slug:
+                continue
+            if entry.get("staged"):
+                for relative in staged_files(game_slug, owner):
+                    owners[str((self.game_root / relative).absolute())] = owner
+            else:
+                for filename in entry.get("files", []):
+                    owners[str(Path(filename).absolute())] = owner
+        conflicts = []
+        for source in staging_dir.rglob("*"):
+            if not source.is_file():
+                continue
+            relative = source.relative_to(staging_dir)
+            destination = self._safe_destination(relative)
+            if not (destination.exists() or destination.is_symlink()):
+                continue
+            if self._is_own_deployment(game_slug, mod_name, relative):
+                continue
+            owner = owners.get(str(destination.absolute()), "<unmanaged>")
+            conflicts.append((str(relative), owner))
+        return conflicts
+
+    def _recompile_after_rollback(self, original: Exception) -> None:
+        try:
+            self.compile_redmods()
+        except Exception as rollback_error:
+            raise RuntimeError(
+                f"{original}; rollback recompilation failed: {rollback_error}"
+            ) from original
+
+    def _route_archive(self, extracted: Path, staging_dir: Path, mod_name: str) -> bool:
+        source = self._unwrap(extracted)
+        files = [item for item in source.rglob("*") if item.is_file()]
+        redmod = (source / "info.json").is_file() or any(
+            item.name.lower() == "info.json"
+            and item.relative_to(source).parts[0].lower() == "mods"
+            for item in files
+        )
+        flat_redmod = (source / "info.json").is_file()
+        flat_cet = any(
+            item.name.lower() == "init.lua"
+            and item.relative_to(source).parts[0].lower() not in _CANONICAL_ROOTS
+            for item in files
+        )
+        routed = set()
+        for src in files:
+            relative = src.relative_to(source)
+            first = relative.parts[0].lower()
+            if flat_redmod:
+                destination = Path("mods") / mod_name / relative
+            elif first in _CANONICAL_ROOTS:
+                destination = relative
+            elif src.name.lower().endswith((".archive", ".xl")):
+                destination = Path("archive/pc/mod") / src.name
+            elif src.suffix.lower() == ".reds":
+                destination = Path("r6/scripts") / src.name
+            elif flat_cet or src.suffix.lower() == ".lua":
+                destination = Path("bin/x64/plugins/cyber_engine_tweaks/mods") / mod_name / relative
+            else:
+                destination = relative
+            destination_key = str(destination).casefold()
+            if destination_key in routed:
+                raise ValueError(f"Archive routing collision at {destination}")
+            routed.add(destination_key)
+            target = staging_dir / destination
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+        return redmod
+
+    def _is_mod_active(self, game_slug: str, mod_name: str) -> bool:
+        files = staged_files(game_slug, mod_name)
+        return bool(files) and all(
+            self._is_own_deployment(game_slug, mod_name, relative)
+            for relative in files
+        )
+
+    def install(
+        self,
+        archive_path: Path,
+        mod_name: str | None = None,
+        force: bool = False,
+        nexus_meta: dict | None = None,
+        fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = False,
+    ) -> None:
+        """Normalize and transactionally stage a RED4 mod's canonical tree."""
+        del fomod_files, staging, force  # RED4 always stages its mixed root-relative tree.
+        name = self._validate_mod_name(
+            archive_path.stem if mod_name is None else mod_name
+        )
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        staging_dir = get_mod_staging_dir(game_slug, name)
+        staging_root = get_mod_staging_dir(game_slug, "__staging_root_probe__").parent
+        if staging_dir.parent != staging_root or staging_dir == staging_root:
+            raise ValueError(f"Invalid mod name for staging: {name!r}")
+        staging_root.mkdir(parents=True, exist_ok=True)
+        candidate = Path(tempfile.mkdtemp(prefix=f".{name}.new-", dir=staging_root))
+        backup_dir = None
+        old_manifest = load_manifest()
+        old_entry = old_manifest.get(name, {})
+        old_active = self._is_mod_active(game_slug, name)
+        old_moved = False
+        swapped = False
+        redmod = False
+        try:
+            with temp_extract_dir() as extracted:
+                extract(archive_path, extracted)
+                redmod = self._route_archive(extracted, candidate, name)
+            conflicts = self._deployment_conflicts(candidate, name)
+            if conflicts:
+                raise ConflictError(conflicts)
+            archive_cache = cache_archive(archive_path, game_slug)
+
+            if staging_dir.exists():
+                undeploy_mod(game_slug, name, self.game_root)
+                backup_dir = Path(tempfile.mkdtemp(
+                    prefix=f".{name}.old-", dir=staging_dir.parent
+                ))
+                backup_dir.rmdir()
+                staging_dir.rename(backup_dir)
+                old_moved = True
+            candidate.rename(staging_dir)
+            swapped = True
+
+            installed = deploy_mod(game_slug, name, self.game_root)
+            record_install(
+                name, archive_path, installed, game_slug=game_slug,
+                archive_cache=archive_cache, nexus_meta=nexus_meta,
+                staged=True, staging_path=staging_dir,
+            )
+            if redmod:
+                manifest = load_manifest()
+                manifest[name]["redmod"] = True
+                save_manifest(manifest)
+            if redmod or old_entry.get("redmod"):
+                self.compile_redmods()
+        except Exception as error:
+            if swapped:
+                undeploy_mod(game_slug, name, self.game_root)
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                if backup_dir and backup_dir.exists():
+                    backup_dir.rename(staging_dir)
+                    if old_active:
+                        deploy_mod(game_slug, name, self.game_root)
+                save_manifest(old_manifest)
+            elif not swapped:
+                if old_moved and backup_dir and backup_dir.exists():
+                    backup_dir.rename(staging_dir)
+                if old_active and staging_dir.exists():
+                    deploy_mod(game_slug, name, self.game_root)
+            if swapped and (redmod or old_entry.get("redmod")):
+                self._recompile_after_rollback(error)
+            raise
+        finally:
+            shutil.rmtree(candidate, ignore_errors=True)
+        if backup_dir:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        logger.info("✓ Installed: %s", name)
+
+    def list_mods(self) -> list[dict]:
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        result = []
+        for name, entry in load_manifest().items():
+            if entry.get("game") != game_slug or name == self.framework_name:
+                continue
+            active = self._is_mod_active(game_slug, name)
+            result.append({
+                "name": name, "active": active, "plugins": [], "kind": "mod",
+                "nexus": entry.get("nexus"),
+            })
+        return result
+
+    def enable_mod(self, mod_name: str) -> None:
+        entry = load_manifest().get(mod_name)
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        if not entry or not is_staged(game_slug, mod_name):
+            raise ValueError(f"Mod not installed: {mod_name}")
+        was_active = self._is_mod_active(game_slug, mod_name)
+        conflicts = self._deployment_conflicts(
+            get_mod_staging_dir(game_slug, mod_name), mod_name
+        )
+        if conflicts:
+            raise ConflictError(conflicts)
+        deploy_mod(game_slug, mod_name, self.game_root)
+        if entry.get("redmod"):
+            try:
+                self.compile_redmods()
+            except Exception as error:
+                if not was_active:
+                    undeploy_mod(game_slug, mod_name, self.game_root)
+                self._recompile_after_rollback(error)
+                raise
+
+    def disable_mod(self, mod_name: str) -> None:
+        entry = load_manifest().get(mod_name)
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        if not entry or not is_staged(game_slug, mod_name):
+            raise ValueError(f"Mod not installed: {mod_name}")
+        was_active = self._is_mod_active(game_slug, mod_name)
+        undeploy_mod(game_slug, mod_name, self.game_root)
+        if entry.get("redmod"):
+            try:
+                self.compile_redmods()
+            except Exception as error:
+                if was_active:
+                    deploy_mod(game_slug, mod_name, self.game_root)
+                self._recompile_after_rollback(error)
+                raise
+
+    def uninstall(self, mod_name: str) -> None:
+        entry = load_manifest().get(mod_name)
+        if not entry:
+            logger.warning("Not installed: %s", mod_name)
+            return
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        if is_staged(game_slug, mod_name):
+            was_active = self._is_mod_active(game_slug, mod_name)
+            undeploy_mod(game_slug, mod_name, self.game_root)
+            if entry.get("redmod"):
+                try:
+                    self.compile_redmods()
+                except Exception as error:
+                    if was_active:
+                        deploy_mod(game_slug, mod_name, self.game_root)
+                    self._recompile_after_rollback(error)
+                    raise
+            remove_staged_mod(game_slug, mod_name)
+        else:
+            backups = entry.get("backups", {})
+            for filename in entry.get("files", []):
+                installed_file = Path(filename)
+                root = self.game_root.resolve(strict=False)
+                try:
+                    relative = installed_file.absolute().relative_to(
+                        self.game_root.absolute()
+                    )
+                except ValueError as error:
+                    raise ValueError(
+                        f"Unsafe installed path outside game root: {installed_file}"
+                    ) from error
+                self._safe_destination(relative)
+                installed_file.unlink(missing_ok=True)
+                backup_name = backups.get(str(installed_file.resolve(strict=False)))
+                if backup_name:
+                    backup = Path(backup_name)
+                    if not backup.is_file():
+                        raise RuntimeError(f"Missing uninstall backup: {backup}")
+                    if not installed_file.parent.resolve(strict=False).is_relative_to(root):
+                        raise ValueError(f"Unsafe restore destination: {installed_file}")
+                    installed_file.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(backup, installed_file)
+                    backup.unlink()
+                try:
+                    parent = installed_file.parent
+                    while (
+                        parent != self.game_root
+                        and parent.is_relative_to(self.game_root)
+                        and parent.exists()
+                        and not any(parent.iterdir())
+                    ):
+                        parent.rmdir()
+                        parent = parent.parent
+                except OSError:
+                    pass
+        remove_from_manifest(mod_name)
+
+    def compile_redmods(self) -> None:
+        """Run REDmod deploy through the game's Proton prefix via protontricks."""
+        executable = self.game_root / self.profile.get("redmod", {}).get(
+            "executable", "tools/redmod/bin/redMod.exe"
+        )
+        if not executable.exists():
+            raise RuntimeError(
+                f"REDmod compiler not found: {executable}. Install the REDmod DLC in Steam."
+            )
+        launcher = shutil.which("protontricks-launch")
+        if not launcher:
+            raise RuntimeError(
+                "protontricks-launch is required to compile REDmods under Proton"
+            )
+        command = [
+            launcher, "--appid", str(self.profile["steam_app_id"]), str(executable),
+            "deploy", f"-root={self.game_root}",
+        ]
+        try:
+            subprocess.run(
+                command, cwd=self.game_root, check=True, capture_output=True, text=True
+            )
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or str(error)).strip()
+            raise RuntimeError(f"REDmod compilation failed: {detail}") from error

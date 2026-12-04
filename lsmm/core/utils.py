@@ -21,6 +21,9 @@ def load_engine(game: str):
     if engine_name == "modfolder":
         from lsmm.engines.modfolder import ModFolderEngine
         return ModFolderEngine(profile)
+    if engine_name == "red4":
+        from lsmm.engines.red4 import RED4Engine
+        return RED4Engine(profile)
     raise ValueError(f"Engine '{engine_name}' not yet implemented")
 
 
