@@ -216,7 +216,7 @@ def test_download_script_extender_calls_progress(eng, tmp_path):
             on_progress(100, 100)
 
     with patch("lsmm.core.net.request", return_value=json.dumps(release_zip).encode()), \
-         patch("lsmm.core.nexus.download_file", side_effect=fake_download), \
+         patch("lsmm.core.script_extender.download_file", side_effect=fake_download), \
          patch("lsmm.core.script_extender.extract"):
         eng.download_script_extender(on_progress=lambda d, t: progress_calls.append((d, t)))
 
