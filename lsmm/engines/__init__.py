@@ -2,12 +2,14 @@ from lsmm.engines.bethesda import BethesdaEngine
 from lsmm.engines.bepinex import BepInExEngine
 from lsmm.engines.modfolder import ModFolderEngine
 from lsmm.engines.rimworld import RimWorldEngine
+from lsmm.engines.red4 import RED4Engine
 
 _REGISTRY: dict[str, type] = {
     "bethesda": BethesdaEngine,
     "bepinex": BepInExEngine,
     "modfolder": ModFolderEngine,
     "rimworld": RimWorldEngine,
+    "red4": RED4Engine,
 }
 
 
