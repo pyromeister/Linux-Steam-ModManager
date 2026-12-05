@@ -56,6 +56,12 @@ python -m pip install -e ".[dev]"
 dbus-run-session -- xvfb-run -a pytest -m gui tests/gui -q
 ```
 
+`tests/gui/test_layout_deck.py` checks that the main window (every tab) and
+the critical dialogs (FOMOD, conflict, update results, error details, API key,
+first run) fit a Steam Deck screen of 1280×800 with large fake data, and that
+long content scrolls instead of growing the window. It covers layout
+regressions early; the real Deck checks in #55/#56 still apply.
+
 Why `--system-site-packages`? PyGObject depends on system GObject/GTK
 libraries. Installing `python3-gi` via apt and then using a normal isolated venv
 usually hides those bindings from Python.
