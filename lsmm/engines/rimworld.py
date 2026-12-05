@@ -10,6 +10,9 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import defusedxml.ElementTree as SafeET
+from defusedxml import DefusedXmlException
+
 
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app
@@ -42,7 +45,7 @@ def _read_modsconfig() -> tuple[ET.ElementTree, ET.Element]:
     """Parse ModsConfig.xml. Returns (tree, activeMods element)."""
     if not MODSCONFIG_PATH.exists():
         raise FileNotFoundError(f"ModsConfig.xml not found: {MODSCONFIG_PATH}")
-    tree = ET.parse(MODSCONFIG_PATH)
+    tree = SafeET.parse(MODSCONFIG_PATH)
     root = tree.getroot()
     active_mods = root.find("activeMods")
     if active_mods is None:
@@ -69,11 +72,11 @@ def _read_about(mod_dir: Path) -> dict:
     if not about.exists():
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
     try:
-        root = ET.parse(about).getroot()
+        root = SafeET.parse(about).getroot()
         pkg = root.findtext("packageId") or mod_dir.name.lower()
         name = root.findtext("name") or mod_dir.name
         return {"packageId": pkg.strip().lower(), "name": name.strip()}
-    except ET.ParseError:
+    except (ET.ParseError, DefusedXmlException):
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
 
 

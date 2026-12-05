@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 
+from lsmm.core import net
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app
 from lsmm.core.installer import (
@@ -130,7 +131,7 @@ class BepInExEngine(BaseEngine):
             headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with net.urlopen(req, timeout=15) as resp:
                 release = json.loads(resp.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"GitHub API error {e.code}: {e.read().decode(errors='replace')}") from e
@@ -164,7 +165,7 @@ class BepInExEngine(BaseEngine):
         try:
             logger.info(f"Downloading {filename} ({version})...")
             dl_req = urllib.request.Request(dl_url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(dl_req, timeout=60) as resp:
+            with net.urlopen(dl_req, timeout=60) as resp:
                 total = int(resp.headers.get("Content-Length", 0))
                 downloaded = 0
                 with tmp_zip.open("wb") as f:
