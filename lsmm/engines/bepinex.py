@@ -207,6 +207,7 @@ class BepInExEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         """
         Install a mod archive. Archive layout detection:
@@ -251,7 +252,7 @@ class BepInExEngine(BaseEngine):
                 archive_cache = cache_archive(archive_path, game_slug)
                 self.plugins_dir.mkdir(parents=True, exist_ok=True)
 
-                if self.supports_staging:
+                if self.supports_staging and staging:
                     logger.info("Staging files...")
                     staging_dir = get_mod_staging_dir(game_slug, name)
                     if staging_dir.exists():

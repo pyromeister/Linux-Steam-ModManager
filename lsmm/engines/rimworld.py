@@ -106,6 +106,7 @@ class RimWorldEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         """
         Extract archive into game_root/Mods/ (via staging if supports_staging).
@@ -134,7 +135,9 @@ class RimWorldEngine(BaseEngine):
             archive_cache = cache_archive(archive_path, game_slug)
             self.mods_dir.mkdir(parents=True, exist_ok=True)
 
-            if self.supports_staging:
+            use_staging = self.supports_staging and staging
+            staging_dir = None
+            if use_staging:
                 staging_dir = get_mod_staging_dir(game_slug, name)
                 if staging_dir.exists():
                     shutil.rmtree(staging_dir)
@@ -162,8 +165,8 @@ class RimWorldEngine(BaseEngine):
                 game_slug=game_slug,
                 archive_cache=archive_cache,
                 nexus_meta=nexus_meta,
-                staged=self.supports_staging,
-                staging_path=staging_dir if self.supports_staging else None,
+                staged=use_staging,
+                staging_path=staging_dir if use_staging else None,
             )
 
             self._activate_package(package_id)
@@ -279,7 +282,7 @@ class RimWorldEngine(BaseEngine):
             result.append({
                 "name": mod_name, "display": about["name"],
                 "packageId": about["packageId"], "active": active, "plugins": [],
-                "nexus": entry.get("nexus"),
+                "kind": "mod", "nexus": entry.get("nexus"),
             })
 
         # Untracked mods in Mods/ dir
@@ -290,7 +293,8 @@ class RimWorldEngine(BaseEngine):
             active = about["packageId"] in active_ids
             result.append({
                 "name": mod_dir.name, "display": about["name"],
-                "packageId": about["packageId"], "active": active, "plugins": [], "untracked": True,
+                "packageId": about["packageId"], "active": active, "plugins": [], "kind": "mod",
+                "untracked": True,
             })
 
         return result

@@ -166,7 +166,13 @@ def install_batch(window, paths: list):
 
 def do_uninstall(window, mod_name: str):
     def run():
-        window.engine.uninstall(mod_name)
+        try:
+            window.engine.uninstall(mod_name)
+        except Exception as e:
+            logger.exception("Uninstall failed: %s", mod_name)
+            _glib().idle_add(window._refresh_all)
+            _glib().idle_add(window._toast, f"Uninstall failed: {mod_name} — {e}")
+            return
         _glib().idle_add(window._refresh_all)
         _glib().idle_add(window._update_setup_btn)
         _glib().idle_add(window._toast, f"Uninstalled: {mod_name}")

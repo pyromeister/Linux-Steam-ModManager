@@ -1,0 +1,294 @@
+"""GUI handler tests for games, profiles and mod engine tabs (issue #86).
+
+These need GTK/libadwaita (run under Xvfb in CI): the handler modules import
+gi at module level. Dialogs are replaced by a fake that records the response
+handler, so tests can "click" a response without a running main loop.
+"""
+from unittest.mock import MagicMock
+
+import pytest
+
+pytestmark = pytest.mark.gui
+
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gtk  # noqa: F401  (also used by tests below)
+except (ImportError, ValueError) as exc:  # no usable GTK4/libadwaita here
+    pytest.skip(f"GTK4/libadwaita not available: {exc}", allow_module_level=True)
+
+from lsmm.core import profiles as prof  # noqa: E402
+from lsmm.gui.handlers import games, mod_engine, profiles  # noqa: E402
+
+
+class FakeDialog:
+    """Stands in for Adw.MessageDialog: records responses and the handler."""
+
+    instances: list["FakeDialog"] = []
+
+    def __init__(self, *args, **kwargs):
+        self.kwargs = kwargs
+        self.responses = []
+        self.handler = None
+        self.extra = None
+        FakeDialog.instances.append(self)
+
+    def add_response(self, rid, label):
+        self.responses.append(rid)
+
+    def set_extra_child(self, child):
+        self.extra = child
+
+    def connect(self, signal, handler):
+        self.handler = handler
+
+    def respond(self, rid):
+        self.handler(self, rid)
+
+    def __getattr__(self, name):  # set_response_appearance, present, ...
+        return lambda *a, **k: None
+
+
+@pytest.fixture(autouse=True)
+def fake_dialogs(monkeypatch):
+    FakeDialog.instances = []
+    for module in (games, profiles, mod_engine):
+        monkeypatch.setattr(module.Adw, "MessageDialog", FakeDialog)
+    return FakeDialog.instances
+
+
+@pytest.fixture()
+def win():
+    w = MagicMock()
+    w._game_slug = "skyrimse"
+    w.engine.has_load_order = True
+    w.engine.list_mods.return_value = [
+        {"name": "A", "active": True, "kind": "mod"},
+        {"name": "B", "active": False, "kind": "mod"},
+        {"name": "SKSE", "active": True, "kind": "framework"},
+    ]
+    w.engine.get_load_order.return_value = ["A.esp"]
+    return w
+
+
+def toasts(w):
+    return [c.args[0] for c in w._toast.call_args_list]
+
+
+# ── mod_engine: pure helpers ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("installed,latest,expected", [
+    ("1.0.0", "1.0.1", True),
+    ("1.0.1", "1.0.1", False),
+    ("1.2", "1.10", True),          # numeric, not string comparison
+    ("v5.4.22", "v5.4.23", True),   # GitHub tags with "v" (BepInEx) used to parse as (0,)
+    ("4.1.10", "4.1.10-beta", False),
+    ("2.0", "garbage", False),
+])
+def test_update_needed(installed, latest, expected):
+    assert mod_engine._update_needed(installed, latest) is expected
+
+
+def test_set_version_label_colours():
+    lbl = Gtk.Label()
+    mod_engine.set_version_label(lbl, "Update 1.2 available")
+    assert "#e5a50a" in lbl.get_label()
+    mod_engine.set_version_label(lbl, "✓ 1.2 <latest>")
+    assert "#2ec27e" in lbl.get_label() and "&lt;latest&gt;" in lbl.get_label()
+
+
+# ── mod_engine: actions ──────────────────────────────────────────────────────
+
+def test_ensure_ini_success_and_failure(win):
+    mod_engine.on_ensure_ini(win, None)
+    assert toasts(win) == ["✓ INI settings applied"]
+    win.engine.ensure_ini.side_effect = OSError("read-only")
+    mod_engine.on_ensure_ini(win, None)
+    assert toasts(win)[-1] == "INI update failed: read-only"
+
+
+def test_ensure_ini_without_engine_is_noop(win):
+    win.engine = None
+    mod_engine.on_ensure_ini(win, None)
+    win._toast.assert_not_called()
+
+
+def test_verify_paths_messages(win):
+    win.engine.paths.verify.return_value = []
+    mod_engine.on_verify_paths_btn(win, None)
+    win.engine.paths.verify.return_value = ["Data dir missing", "Prefix missing"]
+    mod_engine.on_verify_paths_btn(win, None)
+    assert toasts(win) == ["✓ All paths verified", "⚠ Data dir missing (+1 more)"]
+
+
+def test_uninstall_framework_confirm_and_cancel(win, fake_dialogs):
+    win.engine.has_framework_setup = True
+    win.engine.framework_name = "BepInEx"
+    win._se_version_cache = {"skyrimse": "x"}
+    win._se_check_in_flight = {"skyrimse"}
+    mod_engine.on_uninstall_framework(win, None)
+    fake_dialogs[-1].respond("cancel")
+    win.engine.uninstall.assert_not_called()
+    fake_dialogs[-1].respond("uninstall")
+    win.engine.uninstall.assert_called_once_with("BepInEx")
+    assert win._se_version_cache == {} and win._se_check_in_flight == set()
+    assert toasts(win) == ["✓ BepInEx removed"]
+
+
+def test_uninstall_framework_failure_toasts(win, fake_dialogs):
+    win.engine.has_framework_setup = True
+    win.engine.framework_name = "SMAPI"
+    win.engine.uninstall.side_effect = RuntimeError("busy")
+    mod_engine.on_uninstall_framework(win, None)
+    fake_dialogs[-1].respond("uninstall")
+    assert toasts(win) == ["Uninstall failed: busy"]
+
+
+def test_uninstall_se(win, fake_dialogs):
+    win.engine.profile = {"script_extender": {"name": "SKSE"}}
+    win._se_version_cache, win._se_check_in_flight = {}, set()
+    mod_engine.on_uninstall_se(win, None)
+    assert fake_dialogs[-1].kwargs["heading"] == "Uninstall SKSE?"
+    fake_dialogs[-1].respond("uninstall")
+    win.engine.uninstall_script_extender.assert_called_once()
+    assert toasts(win) == ["✓ SKSE removed"]
+
+
+# ── games ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def games_dir(tmp_path, monkeypatch):
+    d = tmp_path / "games"
+    d.mkdir()
+    monkeypatch.setattr(games, "GAMES_DIR", d)
+    return d
+
+
+def test_add_game_profile_copies_file(win, games_dir, tmp_path):
+    src = tmp_path / "mygame.json"
+    src.write_text("{}")
+    dialog = MagicMock()
+    dialog.open_finish.return_value.get_path.return_value = str(src)
+    games._on_game_profile_selected(win, dialog, None)
+    assert (games_dir / "mygame.json").exists()
+    assert toasts(win) == ["Added game profile: mygame"]
+    win._refresh_games.assert_called_once()
+
+
+def test_add_game_profile_existing_and_cancelled(win, games_dir, tmp_path):
+    (games_dir / "mygame.json").write_text("{}")
+    dialog = MagicMock()
+    dialog.open_finish.return_value.get_path.return_value = str(tmp_path / "mygame.json")
+    games._on_game_profile_selected(win, dialog, None)
+    assert toasts(win) == ["Profile already exists: mygame.json"]
+    dialog.open_finish.side_effect = Exception("dismissed")
+    games._on_game_profile_selected(win, dialog, None)
+    assert len(toasts(win)) == 1
+
+
+def test_remove_active_game_resets_window(win, games_dir):
+    (games_dir / "skyrimse.json").write_text("{}")
+    games.do_remove_game(win, "skyrimse")
+    assert not (games_dir / "skyrimse.json").exists()
+    assert win.engine is None and win._game_slug is None
+    win.remove_game_btn.set_sensitive.assert_called_with(False)
+    assert toasts(win) == ["Removed profile: skyrimse"]
+
+
+def test_remove_missing_game_reports_error(win, games_dir):
+    games.do_remove_game(win, "ghost")
+    assert toasts(win)[0].startswith("Failed to remove:")
+    win._refresh_games.assert_not_called()
+
+
+def test_refresh_games_selects_current(win, monkeypatch):
+    win.games_list = Gtk.ListBox()
+    win.remove_game_btn = Gtk.Button()
+    win._game_slug = "rimworld"
+    monkeypatch.setattr(games, "available_games", lambda: [("skyrimse", "Skyrim SE"), ("rimworld", "RimWorld")])
+    win._iter_game_rows = lambda: iter([win.games_list.get_row_at_index(i) for i in range(2)])
+    games.refresh_games(win)
+    assert win.games_list.get_selected_row()._slug == "rimworld"
+    assert win.remove_game_btn.get_sensitive()
+
+
+# ── profiles ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def profiles_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(prof, "PROFILES_DIR", tmp_path / "profiles")
+    return tmp_path / "profiles"
+
+
+def test_vanilla_disables_only_active_toggleable_mods(win, profiles_dir):
+    profiles._apply_system_profile(win, "Vanilla")
+    win.engine.disable_mod.assert_called_once_with("A")
+    win.engine.enable_mod.assert_not_called()
+    assert prof.get_active("skyrimse") == "Vanilla"
+    assert toasts(win) == ["Loaded: Vanilla"]
+
+
+def test_all_mods_enables_inactive(win, profiles_dir):
+    profiles._apply_system_profile(win, "All Mods")
+    win.engine.enable_mod.assert_called_once_with("B")
+
+
+def test_new_profile_saves_active_mods_and_order(win, profiles_dir, fake_dialogs, monkeypatch):
+    monkeypatch.setattr(profiles, "refresh_profiles_tab", lambda w: None)
+    profiles.on_new_profile(win, None)
+    fake_dialogs[-1].extra.set_text("  Playthrough 1 ")
+    fake_dialogs[-1].respond("save")
+    saved = prof.get("skyrimse", "Playthrough 1")
+    assert saved["active_mods"] == ["A", "SKSE"]
+    assert saved["load_order"] == ["A.esp"]
+
+
+def test_new_profile_requires_name_and_game(win, profiles_dir, fake_dialogs):
+    profiles.on_new_profile(win, None)
+    fake_dialogs[-1].respond("save")
+    assert toasts(win) == ["Profile name cannot be empty"]
+    win.engine = None
+    profiles.on_new_profile(win, None)
+    assert toasts(win)[-1] == "Select a game first"
+
+
+def test_load_user_profile_applies_it(win, profiles_dir, monkeypatch):
+    monkeypatch.setattr(profiles, "refresh_profiles_tab", lambda w: None)
+    prof.save("skyrimse", "P", ["B"], ["B.esp"])
+    profiles.on_load_profile(win, "P")
+    win.engine.enable_mod.assert_called_once_with("B")
+    win.engine.disable_mod.assert_called_once_with("A")
+    win.engine.set_load_order.assert_called_once_with(["B.esp"])
+    assert prof.get_active("skyrimse") == "P"
+
+
+def test_delete_active_profile_clears_active(win, profiles_dir, monkeypatch):
+    monkeypatch.setattr(profiles, "refresh_profiles_tab", lambda w: None)
+    prof.save("skyrimse", "P", [], [])
+    prof.set_active("skyrimse", "P")
+    profiles.on_delete_profile(win, "P")
+    assert prof.get("skyrimse", "P") is None
+    assert prof.get_active("skyrimse") is None
+
+
+def test_refresh_profiles_tab_lists_system_and_user_profiles(win, profiles_dir):
+    profiles.build_profiles_tab(win)
+    prof.save("skyrimse", "Mine", ["A"], [])
+    prof.set_active("skyrimse", "Mine")
+    profiles.refresh_profiles_tab(win)
+    titles = []
+    row = win._profiles_list.get_first_child()
+    while row is not None:
+        titles.append(row.get_title())
+        row = row.get_next_sibling()
+    assert titles == ["Vanilla", "All Mods", "Mine"]
+    assert win._profiles_active_label.get_text() == "Active: Mine"
+
+
+def test_refresh_profiles_tab_without_game(win, profiles_dir):
+    profiles.build_profiles_tab(win)
+    win.engine = None
+    profiles.refresh_profiles_tab(win)
+    assert win._profiles_no_game.get_visible()
+    assert not win._profiles_scroll.get_visible()

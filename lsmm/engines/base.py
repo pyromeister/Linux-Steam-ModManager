@@ -36,6 +36,9 @@ class BaseEngine(ABC):
         """Extract archive and install mod files to the correct locations.
         Raises ConflictError if files would overwrite tracked mods (unless force=True).
         nexus_meta: optional Nexus file metadata dict ({game_domain, mod_id, file_id}).
+
+        Engines with supports_staging = True must also accept a ``staging``
+        keyword argument: the GUI passes staging=True to them.
         """
 
     @abstractmethod
