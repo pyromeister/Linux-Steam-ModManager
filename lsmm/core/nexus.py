@@ -288,7 +288,7 @@ def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | No
     )
     req = urllib.request.Request(safe_url, headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"})
     hasher = hashlib.md5() if expected_md5 else None
-    with urllib.request.urlopen(req, timeout=net.DEFAULT_TIMEOUT) as resp:
+    with net.urlopen(req, timeout=net.DEFAULT_TIMEOUT) as resp:
         total = int(resp.headers.get("Content-Length", 0))
         dest.parent.mkdir(parents=True, exist_ok=True)
         downloaded = 0

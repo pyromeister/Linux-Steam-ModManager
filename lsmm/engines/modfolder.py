@@ -136,7 +136,7 @@ class ModFolderEngine(BaseEngine):
                 asset["browser_download_url"],
                 headers={"User-Agent": USER_AGENT},
             )
-            with urllib.request.urlopen(dl_req, timeout=120) as resp:
+            with net.urlopen(dl_req, timeout=120) as resp:
                 total = int(resp.headers.get("Content-Length", 0))
                 downloaded = 0
                 with tmp_zip.open("wb") as f:
