@@ -52,6 +52,10 @@ def _read_modsconfig() -> tuple[ET.ElementTree, ET.Element]:
     return tree, active_mods
 
 
+# Library mods that must load before the mods using them (lowercase packageIds).
+_LOAD_FIRST = frozenset({"brrainz.harmony"})
+
+
 def _write_modsconfig(tree: ET.ElementTree) -> None:
     ET.indent(tree, space="  ")
     tree.write(MODSCONFIG_PATH, encoding="utf-8", xml_declaration=True)
@@ -329,6 +333,47 @@ class RimWorldEngine(BaseEngine):
         if pkg_id:
             self._deactivate_package(pkg_id)
             logger.info(f"✓ disabled: {mod_name}")
+
+    def set_mods_active(self, mod_names: list[str], active: bool) -> dict[str, Exception]:
+        """Toggle several mods with one read and one write of ModsConfig.xml.
+
+        When enabling, Harmony goes in front of the newly added mods, since
+        nearly every mod needs it loaded first.
+        """
+        failures: dict[str, Exception] = {}
+        ids: list[str] = []
+        for name in mod_names:
+            try:
+                pkg_id = self._package_id_for(name)
+            except Exception as error:  # noqa: BLE001 - reported per mod
+                failures[name] = error
+                continue
+            if pkg_id:
+                ids.append(pkg_id)
+        if not ids or not MODSCONFIG_PATH.exists():
+            return failures
+        try:
+            tree, active_mods = _read_modsconfig()
+            wanted = {pkg.lower() for pkg in ids}
+            if active:
+                existing = {li.text.strip().lower() for li in active_mods.findall("li") if li.text}
+                ids.sort(key=lambda pkg: pkg.lower() not in _LOAD_FIRST)
+                for pkg in ids:
+                    if pkg.lower() not in existing:
+                        li = ET.SubElement(active_mods, "li")
+                        li.text = pkg
+                        existing.add(pkg.lower())
+            else:
+                for li in list(active_mods.findall("li")):
+                    if li.text and li.text.strip().lower() in wanted:
+                        active_mods.remove(li)
+            _write_modsconfig(tree)
+        except Exception as error:  # noqa: BLE001 - the whole batch failed
+            for name in mod_names:
+                failures.setdefault(name, error)
+            return failures
+        logger.info(f"✓ {'enabled' if active else 'disabled'}: {len(ids)} mods")
+        return failures
 
     def _package_id_for(self, mod_name: str) -> str | None:
         """Resolve mod_name → packageId via manifest or Mods/ scan."""

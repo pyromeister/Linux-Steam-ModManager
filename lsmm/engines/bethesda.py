@@ -61,6 +61,9 @@ class BethesdaEngine(BaseEngine):
     has_load_order = True
     has_script_extender = True
     has_activation_toggle = True
+    # Script extender DLLs have no on/off switch here (Plugins.txt only
+    # lists .esp/.esm/.esl), so "Enable/Disable All" leaves them alone.
+    bulk_toggle_skip_kinds = frozenset({"framework", "se_plugin"})
     supports_staging = True
 
     def __init__(self, profile: dict):
