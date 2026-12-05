@@ -249,7 +249,7 @@ def test_red4ext_setup_rolls_back_files_and_manifest_when_launch_setup_fails(eng
             engine.setup_framework()
     assert not (engine.game_root / "bin/x64/version.dll").exists()
     assert not (engine.game_root / "red4ext/red4ext.dll").exists()
-    assert "RED4ext" not in installer.load_manifest()
+    assert "RED4ext" not in installer.load_manifest("cyberpunk_2077")
 
 
 def test_red4ext_setup_rejects_path_traversal(engine):
@@ -330,7 +330,7 @@ def test_redmod_compile_failure_rolls_back_operation(engine, tmp_path, operation
                 getattr(engine, method_name)("Transactional")
 
     assert deployed.exists() is before_active
-    assert ("Transactional" in installer.load_manifest()) is (operation != "install")
+    assert ("Transactional" in installer.load_manifest("cyberpunk_2077")) is (operation != "install")
     staging_dir = tmp_path / "staging/cyberpunk_2077/Transactional"
     assert staging_dir.exists() is (operation != "install")
 
@@ -344,7 +344,7 @@ def test_failed_redmod_reinstall_restores_previous_version(engine, tmp_path):
     })
     with patch.object(engine, "compile_redmods"):
         engine.install(old_archive, mod_name="ReplaceMe", staging=True)
-    old_manifest = installer.load_manifest()["ReplaceMe"]
+    old_manifest = installer.load_manifest("cyberpunk_2077")["ReplaceMe"]
     deployed = engine.game_root / "mods/ReplaceMe/archives/content.archive"
     with patch.object(
         engine, "compile_redmods", side_effect=RuntimeError("bad replacement")
@@ -356,7 +356,7 @@ def test_failed_redmod_reinstall_restores_previous_version(engine, tmp_path):
     )
     assert deployed.read_text() == "old"
     assert staged.read_text() == "old"
-    assert installer.load_manifest()["ReplaceMe"] == old_manifest
+    assert installer.load_manifest("cyberpunk_2077")["ReplaceMe"] == old_manifest
 
 
 def test_uninstall_red4ext_removes_empty_framework_tree(engine):
@@ -478,7 +478,7 @@ def test_install_blocks_managed_conflict_without_force(engine, tmp_path):
 
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     assert destination.read_text() == "first"
-    assert "Second" not in installer.load_manifest()
+    assert "Second" not in installer.load_manifest("cyberpunk_2077")
 
 
 def test_force_install_replaces_managed_conflict(engine, tmp_path):
@@ -506,7 +506,7 @@ def test_old_staged_owner_uninstall_preserves_forced_winner(engine, tmp_path):
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     assert destination.read_text() == "winner"
     assert destination.is_symlink()
-    assert "Second" in installer.load_manifest()
+    assert "Second" in installer.load_manifest("cyberpunk_2077")
 
 
 def test_force_install_with_mixed_managed_and_unmanaged_conflicts_is_atomic(engine, tmp_path):
@@ -517,14 +517,14 @@ def test_force_install_with_mixed_managed_and_unmanaged_conflicts_is_atomic(engi
     candidate = make_zip(tmp_path / "mixed-candidate.zip", {
         "managed.archive": "new", "unmanaged.archive": "replacement",
     })
-    manifest_before = installer.load_manifest()
+    manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with pytest.raises(ConflictError, match="unmanaged"):
         engine.install(candidate, mod_name="Second", force=True)
 
     assert (engine.game_root / "archive/pc/mod/managed.archive").read_text() == "old"
     assert unmanaged.read_text() == "user"
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
     assert not (tmp_path / "staging/cyberpunk_2077/Second").exists()
 
 
@@ -541,7 +541,7 @@ def test_copy_fallback_old_owner_uninstall_cannot_delete_identical_winner(
 
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     assert destination.read_text() == "same"
-    assert "Second" in installer.load_manifest()
+    assert "Second" in installer.load_manifest("cyberpunk_2077")
 
 
 def test_disabled_copy_fallback_claim_blocks_then_force_transfers_ownership(
@@ -555,7 +555,7 @@ def test_disabled_copy_fallback_claim_blocks_then_force_transfers_ownership(
 
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     old_source = tmp_path / "staging/cyberpunk_2077/Old/archive/pc/mod/shared.archive"
-    manifest_before = installer.load_manifest()
+    manifest_before = installer.load_manifest("cyberpunk_2077")
     assert not destination.exists()
     assert old_source.read_text() == "same"
 
@@ -564,17 +564,17 @@ def test_disabled_copy_fallback_claim_blocks_then_force_transfers_ownership(
 
     assert not destination.exists()
     assert old_source.read_text() == "same"
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
     with patch("lsmm.core.staging.os.symlink", side_effect=OSError("no links")):
         engine.install(winner, mod_name="Winner", force=True)
 
     assert destination.read_text() == "same"
     assert not old_source.exists()
-    assert str(old_source.absolute()) not in installer.load_manifest()["Old"]["files"]
+    assert str(old_source.absolute()) not in installer.load_manifest("cyberpunk_2077")["Old"]["files"]
     engine.uninstall("Old")
     assert destination.read_text() == "same"
-    assert "Winner" in installer.load_manifest()
+    assert "Winner" in installer.load_manifest("cyberpunk_2077")
 
 
 def test_same_name_reinstall_rejects_foreign_claim_on_own_active_deployment(
@@ -584,15 +584,15 @@ def test_same_name_reinstall_rejects_foreign_claim_on_own_active_deployment(
     replacement = make_zip(tmp_path / "same-new.zip", {"shared.archive": "replacement"})
     engine.install(original, mod_name="Same")
     destination = engine.game_root / "archive/pc/mod/shared.archive"
-    manifest = installer.load_manifest()
+    manifest = installer.load_manifest("cyberpunk_2077")
     manifest["Foreign"] = {
         "archive": str(tmp_path / "foreign.zip"),
         "files": [str(destination.absolute())],
         "game": "cyberpunk_2077",
         "backups": {},
     }
-    installer.save_manifest(manifest)
-    manifest_before = installer.load_manifest()
+    installer.save_manifest(manifest, "cyberpunk_2077")
+    manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with pytest.raises(ConflictError, match="Foreign|ambiguous"):
         engine.install(replacement, mod_name="Same", force=True)
@@ -601,7 +601,7 @@ def test_same_name_reinstall_rejects_foreign_claim_on_own_active_deployment(
     assert destination.resolve().is_relative_to(
         tmp_path / "staging/cyberpunk_2077/Same"
     )
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
 
 def test_nonstaged_prior_owner_uninstall_cannot_remove_forced_winner(engine, tmp_path):
@@ -638,7 +638,7 @@ def test_forced_backup_transfer_restores_original_when_winner_is_uninstalled(
     winner = make_zip(tmp_path / "backup-winner.zip", {"shared.archive": "winner"})
 
     engine.install(winner, mod_name="Winner", force=True)
-    assert str(destination.absolute()) in installer.load_manifest()["Winner"]["backups"]
+    assert str(destination.absolute()) in installer.load_manifest("cyberpunk_2077")["Winner"]["backups"]
     engine.uninstall("Legacy")
     assert destination.read_text() == "winner"
     engine.uninstall("Winner")
@@ -681,7 +681,7 @@ def test_force_install_post_deploy_failure_restores_old_symlink_source_and_manif
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     source = tmp_path / "staging/cyberpunk_2077/First/archive/pc/mod/shared.archive"
     old_target = destination.readlink()
-    manifest_before = installer.load_manifest()
+    manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with patch("lsmm.engines.red4.record_install", side_effect=RuntimeError("manifest failed")):
         with pytest.raises(RuntimeError, match="manifest failed"):
@@ -691,7 +691,7 @@ def test_force_install_post_deploy_failure_restores_old_symlink_source_and_manif
     assert destination.is_symlink()
     assert destination.readlink() == old_target
     assert destination.read_text() == "old"
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
 
 def test_route_rejects_flattened_destination_collisions(engine, tmp_path):
@@ -791,12 +791,12 @@ def test_red4ext_upgrade_preserves_first_pre_framework_backup(engine):
     proxy.parent.mkdir(parents=True)
     proxy.write_text("user-original")
     _install_framework_release(engine, _framework_files("v1"))
-    first_entry = installer.load_manifest()["RED4ext"]
+    first_entry = installer.load_manifest("cyberpunk_2077")["RED4ext"]
     first_backup = first_entry["backups"][str(proxy.resolve())]
 
     _install_framework_release(engine, _framework_files("v2"), version="v2")
 
-    assert installer.load_manifest()["RED4ext"]["backups"][str(proxy.resolve())] == first_backup
+    assert installer.load_manifest("cyberpunk_2077")["RED4ext"]["backups"][str(proxy.resolve())] == first_backup
     engine.uninstall("RED4ext")
     assert proxy.read_text() == "user-original"
 
@@ -813,7 +813,7 @@ def test_red4ext_upgrade_reconciles_v1_file_omitted_from_v2(engine, original):
 
     _install_framework_release(engine, _framework_files("v2"), version="v2")
 
-    entry = installer.load_manifest()["RED4ext"]
+    entry = installer.load_manifest("cyberpunk_2077")["RED4ext"]
     assert removed.exists() is (original is not None)
     if original is not None:
         assert removed.read_text() == original
@@ -849,7 +849,7 @@ def test_failed_red4ext_upgrade_restores_complete_v1_state(engine):
             "red4ext/omitted.dll": "omitted-v1",
         },
     ))
-    old_manifest = installer.load_manifest()
+    old_manifest = installer.load_manifest("cyberpunk_2077")
 
     with pytest.raises(RuntimeError, match="launch failed"):
         _install_framework_release(
@@ -868,7 +868,7 @@ def test_failed_red4ext_upgrade_restores_complete_v1_state(engine):
     assert retained.read_text() == "retained-v1"
     assert omitted.read_text() == "omitted-v1"
     assert not added.exists()
-    assert installer.load_manifest() == old_manifest
+    assert installer.load_manifest("cyberpunk_2077") == old_manifest
 
 
 @pytest.mark.parametrize("advertise_size", [True, False])
@@ -928,7 +928,7 @@ def test_red4ext_uninstall_restores_preexisting_files_from_manifest(engine):
     with patch("lsmm.engines.red4.net.urlopen", side_effect=responses), \
          patch.object(engine, "setup_launch", return_value="ok"):
         engine.setup_framework()
-    entry = installer.load_manifest()["RED4ext"]
+    entry = installer.load_manifest("cyberpunk_2077")["RED4ext"]
     assert str(existing.resolve()) in entry["backups"]
     assert existing.read_text() == "replacement"
     engine.uninstall("RED4ext")
@@ -967,7 +967,7 @@ def test_force_rejects_disabled_staged_owner_replaced_by_unmanaged_file(engine, 
         engine.install(winner, mod_name="Winner", force=True)
 
     assert destination.read_text() == "user replacement"
-    assert "Winner" not in installer.load_manifest()
+    assert "Winner" not in installer.load_manifest("cyberpunk_2077")
 
 
 def test_same_mod_reinstall_restores_backup_for_dropped_path(engine, tmp_path):
@@ -988,7 +988,7 @@ def test_same_mod_reinstall_restores_backup_for_dropped_path(engine, tmp_path):
 
     engine.install(replacement, mod_name="Same")
 
-    entry = installer.load_manifest()["Same"]
+    entry = installer.load_manifest("cyberpunk_2077")["Same"]
     assert destination.read_text() == "user original"
     assert str(destination.absolute()) not in entry["backups"]
     destination.write_text("new user data")
@@ -1016,7 +1016,7 @@ def test_disabled_same_name_reinstall_partial_backup_restore_is_atomic(engine, t
     engine.uninstall("Legacy")
     engine.disable_mod("Same")
     staging_dir = tmp_path / "staging/cyberpunk_2077/Same"
-    manifest_before = installer.load_manifest()
+    manifest_before = installer.load_manifest("cyberpunk_2077")
     staging_before = {
         str(path.relative_to(staging_dir)): path.read_bytes()
         for path in staging_dir.rglob("*") if path.is_file()
@@ -1035,7 +1035,7 @@ def test_disabled_same_name_reinstall_partial_backup_restore_is_atomic(engine, t
             engine.install(replacement, mod_name="Same")
 
     assert not destination.exists() and not destination.is_symlink()
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
     assert {
         str(path.relative_to(staging_dir)): path.read_bytes()
         for path in staging_dir.rglob("*") if path.is_file()
@@ -1052,11 +1052,11 @@ def test_disabled_staged_uninstall_partial_backup_restore_is_atomic(engine, tmp_
     backup = tmp_path / "backups/cyberpunk_2077/Owner/shared.archive"
     backup.parent.mkdir(parents=True)
     backup.write_text("user original")
-    manifest = installer.load_manifest()
+    manifest = installer.load_manifest("cyberpunk_2077")
     manifest["Owner"]["backups"] = {str(destination.absolute()): str(backup)}
-    installer.save_manifest(manifest)
+    installer.save_manifest(manifest, "cyberpunk_2077")
     staging_dir = tmp_path / "staging/cyberpunk_2077/Owner"
-    manifest_before = installer.load_manifest()
+    manifest_before = installer.load_manifest("cyberpunk_2077")
     staging_before = {
         str(path.relative_to(staging_dir)): path.read_bytes()
         for path in staging_dir.rglob("*") if path.is_file()
@@ -1075,7 +1075,7 @@ def test_disabled_staged_uninstall_partial_backup_restore_is_atomic(engine, tmp_
             engine.uninstall("Owner")
 
     assert not destination.exists() and not destination.is_symlink()
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
     assert {
         str(path.relative_to(staging_dir)): path.read_bytes()
         for path in staging_dir.rglob("*") if path.is_file()
@@ -1112,9 +1112,9 @@ def test_staged_uninstall_with_occupied_backup_destination_is_non_destructive(en
     backup = tmp_path / "backups/cyberpunk_2077/Owner/shared.archive"
     backup.parent.mkdir(parents=True)
     backup.write_text("original")
-    manifest = installer.load_manifest()
+    manifest = installer.load_manifest("cyberpunk_2077")
     manifest["Owner"]["backups"] = {str(destination.absolute()): str(backup)}
-    installer.save_manifest(manifest)
+    installer.save_manifest(manifest, "cyberpunk_2077")
     destination.unlink()
     destination.write_text("foreign occupant")
 
@@ -1123,7 +1123,7 @@ def test_staged_uninstall_with_occupied_backup_destination_is_non_destructive(en
 
     assert destination.read_text() == "foreign occupant"
     assert backup.read_text() == "original"
-    assert "Owner" in installer.load_manifest()
+    assert "Owner" in installer.load_manifest("cyberpunk_2077")
     assert (tmp_path / "staging/cyberpunk_2077/Owner").exists()
 
 
@@ -1132,21 +1132,21 @@ def test_force_rejects_ambiguous_multiple_manifest_owners(engine, tmp_path):
     winner = make_zip(tmp_path / "multi-winner.zip", {"shared.archive": "winner"})
     engine.install(first, mod_name="First")
     destination = engine.game_root / "archive/pc/mod/shared.archive"
-    manifest = installer.load_manifest()
+    manifest = installer.load_manifest("cyberpunk_2077")
     manifest["Duplicate"] = {
         "archive": str(tmp_path / "duplicate.zip"),
         "files": [str(destination.absolute())],
         "game": "cyberpunk_2077",
         "backups": {},
     }
-    installer.save_manifest(manifest)
-    manifest_before = installer.load_manifest()
+    installer.save_manifest(manifest, "cyberpunk_2077")
+    manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with pytest.raises(ConflictError, match="ambiguous|multiple"):
         engine.install(winner, mod_name="Winner", force=True)
 
     assert destination.read_text() == "first"
-    assert installer.load_manifest() == manifest_before
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
 
 def test_force_prunes_resolved_staging_source_from_old_owner_manifest(engine, tmp_path):
@@ -1154,11 +1154,11 @@ def test_force_prunes_resolved_staging_source_from_old_owner_manifest(engine, tm
     winner = make_zip(tmp_path / "prune-winner.zip", {"shared.archive": "winner"})
     engine.install(first, mod_name="First")
     old_source = tmp_path / "staging/cyberpunk_2077/First/archive/pc/mod/shared.archive"
-    assert str(old_source.resolve()) in installer.load_manifest()["First"]["files"]
+    assert str(old_source.resolve()) in installer.load_manifest("cyberpunk_2077")["First"]["files"]
 
     engine.install(winner, mod_name="Winner", force=True)
 
-    assert str(old_source.absolute()) not in installer.load_manifest()["First"]["files"]
+    assert str(old_source.absolute()) not in installer.load_manifest("cyberpunk_2077")["First"]["files"]
 
 
 def test_force_rejects_invalid_manifest_owner_before_filesystem_changes(engine, tmp_path):
@@ -1172,7 +1172,7 @@ def test_force_rejects_invalid_manifest_owner_before_filesystem_changes(engine, 
             "game": "cyberpunk_2077",
             "backups": {},
         }
-    })
+    }, "cyberpunk_2077")
     winner = make_zip(tmp_path / "invalid-owner-winner.zip", {"shared.archive": "winner"})
 
     with pytest.raises((ConflictError, ValueError), match="Invalid|invalid|ambiguous"):

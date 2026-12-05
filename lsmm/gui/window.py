@@ -758,7 +758,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _get_installed_nexus_mod_ids(self, game_slug: str) -> set:
         """Return set of nexus mod_ids installed for this game."""
         from lsmm.core.installer import load_manifest
-        manifest = load_manifest()
+        manifest = load_manifest(game_slug)
         ids: set = set()
         for mod_name, entry in manifest.items():
             if entry.get("game") not in (None, game_slug):

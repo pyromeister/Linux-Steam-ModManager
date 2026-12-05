@@ -118,7 +118,7 @@ def test_install_staged_deploys_symlink_records_and_activates(engine, tmp_path, 
     assert staging.is_staged("rimworld", "CoolMod")
     assert "author.coolmod" in active_ids()
 
-    entry = load_manifest()["CoolMod"]
+    entry = load_manifest("rimworld")["CoolMod"]
     assert entry["game"] == "rimworld"
     assert entry["staged"] is True
     assert Path(entry["archive_cache"]).exists()
@@ -157,7 +157,7 @@ def test_install_copy_mode(engine, tmp_path, monkeypatch):
     engine.install(archive, "CopyMod")
     dest = engine.mods_dir / "CopyMod"
     assert dest.is_dir() and not dest.is_symlink()
-    files = load_manifest()["CopyMod"]["files"]
+    files = load_manifest("rimworld")["CopyMod"]["files"]
     assert any(f.endswith("About.xml") for f in files)
     assert "a.copymod" in active_ids()
 
@@ -171,7 +171,7 @@ def test_uninstall_staged(engine, tmp_path):
     assert not (engine.mods_dir / "CoolMod").exists()
     assert not staging.is_staged("rimworld", "CoolMod")
     assert "author.coolmod" not in active_ids()
-    assert "CoolMod" not in load_manifest()
+    assert "CoolMod" not in load_manifest("rimworld")
     assert "ludeon.rimworld" in active_ids()
 
 
@@ -181,7 +181,7 @@ def test_uninstall_copy_mode_removes_folder(engine, tmp_path, monkeypatch):
     engine.install(archive, "CopyMod")
     engine.uninstall("CopyMod")
     assert not (engine.mods_dir / "CopyMod").exists()
-    assert "CopyMod" not in load_manifest()
+    assert "CopyMod" not in load_manifest("rimworld")
     assert "a.copymod" not in active_ids()
 
 
@@ -212,7 +212,7 @@ def test_uninstall_keeps_manifest_when_delete_fails(engine, tmp_path, monkeypatc
 
     monkeypatch.setattr(Path, "unlink", failing_unlink)
     engine.uninstall("Stuck")
-    assert "Stuck" in load_manifest()
+    assert "Stuck" in load_manifest("rimworld")
 
 
 # ── List ─────────────────────────────────────────────────────────────────────

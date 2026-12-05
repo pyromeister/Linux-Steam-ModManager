@@ -154,7 +154,7 @@ def test_setup_framework_installs_smapi_from_nested_installer(engine):
     assert exe.exists() and exe.stat().st_mode & 0o111
     assert engine.is_framework_installed()
     assert (engine.game_root / "StardewModdingAPI.deps.json").exists()
-    assert load_manifest()["SMAPI"]["nexus"]["version"] == "4.1.10"
+    assert load_manifest("stardew_valley")["SMAPI"]["nexus"]["version"] == "4.1.10"
     assert {m["name"]: m["kind"] for m in engine.list_mods()}["SMAPI"] == "framework"
 
 
@@ -173,7 +173,7 @@ def test_install_wrapped_folder_uses_folder_name(engine, tmp_path):
     engine.install(archive)
     link = engine.mods_dir / "ContentPatcher"
     assert link.is_symlink() and (link / "CP.dll").exists()
-    assert "ContentPatcher" in load_manifest()
+    assert "ContentPatcher" in load_manifest("stardew_valley")
     assert staging.is_staged("stardew_valley", "ContentPatcher")
 
 
@@ -209,7 +209,7 @@ def test_uninstall_staged_active_and_disabled(engine, tmp_path):
     engine.uninstall("A")
     assert list(engine.mods_dir.iterdir()) == []
     assert not staging.is_staged("stardew_valley", "A")
-    assert "A" not in load_manifest()
+    assert "A" not in load_manifest("stardew_valley")
 
 
 def test_uninstall_copy_mode_cleans_up(engine, tmp_path, monkeypatch):
@@ -217,7 +217,7 @@ def test_uninstall_copy_mode_cleans_up(engine, tmp_path, monkeypatch):
     engine.install(make_zip(tmp_path / "a.zip", {"A/sub/file.txt": b"x", "A/manifest.json": b"{}"}))
     engine.uninstall("A")
     assert not (engine.mods_dir / "A").exists()
-    assert "A" not in load_manifest()
+    assert "A" not in load_manifest("stardew_valley")
 
 
 def test_uninstall_copy_mode_while_disabled(engine, tmp_path, monkeypatch):
@@ -227,7 +227,7 @@ def test_uninstall_copy_mode_while_disabled(engine, tmp_path, monkeypatch):
     assert (engine.mods_dir / "A.disabled").exists()
     engine.uninstall("A")
     assert list(engine.mods_dir.iterdir()) == []
-    assert "A" not in load_manifest()
+    assert "A" not in load_manifest("stardew_valley")
 
 
 def test_uninstall_untracked(engine):

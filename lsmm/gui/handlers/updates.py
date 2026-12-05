@@ -16,10 +16,10 @@ def do_check_updates(window, api_key: str):
 
     def run():
         GLib.idle_add(window.status_label.set_text, "Checking for updates...")
-        manifest = load_manifest()
+        game_slug = window._game_slug
+        manifest = load_manifest(game_slug)
         updates: list = []
         errors: list = []
-        game_slug = window._game_slug
 
         for mod_name, entry in manifest.items():
             if entry.get("game") not in (None, game_slug):

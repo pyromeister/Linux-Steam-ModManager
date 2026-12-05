@@ -116,6 +116,10 @@ class RED4Engine(BaseEngine):
     supports_staging = True
     framework_name = "RED4ext"
 
+    @property
+    def game_slug(self) -> str:
+        return self.profile.get("slug", "cyberpunk_2077")
+
     def __init__(self, profile: dict):
         super().__init__(profile)
         app_id = str(profile["steam_app_id"])
@@ -261,7 +265,7 @@ class RED4Engine(BaseEngine):
         installed = []
         previous_files = {}
         touched = []
-        old_manifest = load_manifest()
+        old_manifest = load_manifest(self.game_slug)
         old_entry = old_manifest.get(self.framework_name, {})
         old_owned = {
             str(Path(filename).resolve(strict=False)): Path(filename)
@@ -381,7 +385,7 @@ class RED4Engine(BaseEngine):
                         retired_backup_files.append(backup)
             record_install(
                 self.framework_name, temp_zip, installed,
-                game_slug=self.profile.get("slug"), backups=backups,
+                game_slug=self.game_slug, backups=backups,
                 nexus_meta={"source": "github", "version": version},
             )
             self.setup_launch()
@@ -402,7 +406,7 @@ class RED4Engine(BaseEngine):
                         destination.chmod(previous[1])
                     else:
                         self._remove_empty_parents(destination.parent)
-                save_manifest(old_manifest)
+                save_manifest(old_manifest, self.game_slug)
                 for backup in new_backup_files:
                     backup.unlink(missing_ok=True)
             else:
@@ -533,7 +537,7 @@ class RED4Engine(BaseEngine):
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         claims: dict[str, set[str]] = {}
         active_claims: dict[str, set[str]] = {}
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         active_sources: dict[str, str] = {}
         for owner, entry in manifest.items():
             if entry.get("game") != game_slug or not entry.get("staged"):
@@ -677,7 +681,7 @@ class RED4Engine(BaseEngine):
         staging_root.mkdir(parents=True, exist_ok=True)
         candidate = Path(tempfile.mkdtemp(prefix=f".{name}.new-", dir=staging_root))
         backup_dir = None
-        old_manifest = load_manifest()
+        old_manifest = load_manifest(self.game_slug)
         old_entry = old_manifest.get(name, {})
         old_active = self._is_mod_active(game_slug, name)
         old_moved = False
@@ -774,7 +778,7 @@ class RED4Engine(BaseEngine):
                             saved_source.parent.mkdir(parents=True, exist_ok=True)
                             owner_source.rename(saved_source)
                             quarantined_sources.append((owner_source, saved_source))
-                save_manifest(updated_manifest)
+                save_manifest(updated_manifest, self.game_slug)
 
             if staging_dir.exists():
                 undeploy_mod(game_slug, name, self.game_root)
@@ -798,9 +802,9 @@ class RED4Engine(BaseEngine):
                 nexus_meta=nexus_meta, staged=True, staging_path=staging_dir,
             )
             if redmod:
-                manifest = load_manifest()
+                manifest = load_manifest(self.game_slug)
                 manifest[name]["redmod"] = True
-                save_manifest(manifest)
+                save_manifest(manifest, self.game_slug)
             if redmod or old_entry.get("redmod"):
                 self.compile_redmods()
             transaction_finished = True
@@ -842,7 +846,7 @@ class RED4Engine(BaseEngine):
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         saved_destination.rename(destination)
                     rollback_step(restore_destination)
-            rollback_step(lambda: save_manifest(old_manifest))
+            rollback_step(lambda: save_manifest(old_manifest, self.game_slug))
             if swapped and (redmod or old_entry.get("redmod")):
                 rollback_step(self.compile_redmods)
             if rollback_errors:
@@ -869,7 +873,7 @@ class RED4Engine(BaseEngine):
     def list_mods(self) -> list[dict]:
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         result = []
-        for name, entry in load_manifest().items():
+        for name, entry in load_manifest(self.game_slug).items():
             if entry.get("game") != game_slug or name == self.framework_name:
                 continue
             active = self._is_mod_active(game_slug, name)
@@ -880,7 +884,7 @@ class RED4Engine(BaseEngine):
         return result
 
     def enable_mod(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         if not entry or not is_staged(game_slug, mod_name):
             raise ValueError(f"Mod not installed: {mod_name}")
@@ -901,7 +905,7 @@ class RED4Engine(BaseEngine):
                 raise
 
     def disable_mod(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         if not entry or not is_staged(game_slug, mod_name):
             raise ValueError(f"Mod not installed: {mod_name}")
@@ -917,7 +921,7 @@ class RED4Engine(BaseEngine):
                 raise
 
     def uninstall(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             logger.warning("Not installed: %s", mod_name)
             return
@@ -967,7 +971,7 @@ class RED4Engine(BaseEngine):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     restored.append(destination)
                     self._atomic_restore_backup(backup, destination)
-                remove_from_manifest(mod_name)
+                remove_from_manifest(mod_name, self.game_slug)
             except Exception as error:
                 rollback_errors = []
                 for destination in reversed(restored):
@@ -986,7 +990,7 @@ class RED4Engine(BaseEngine):
                     except Exception as rollback_error:
                         rollback_errors.append(rollback_error)
                 try:
-                    save_manifest({**load_manifest(), mod_name: entry})
+                    save_manifest({**load_manifest(self.game_slug), mod_name: entry}, self.game_slug)
                 except Exception as rollback_error:
                     rollback_errors.append(rollback_error)
                 if entry.get("redmod"):
@@ -1050,7 +1054,7 @@ class RED4Engine(BaseEngine):
                         parent = parent.parent
                 except OSError:
                     pass
-        remove_from_manifest(mod_name)
+        remove_from_manifest(mod_name, self.game_slug)
 
     def compile_redmods(self) -> None:
         """Run REDmod deploy through the game's Proton prefix via protontricks."""

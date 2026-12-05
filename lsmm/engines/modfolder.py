@@ -243,7 +243,7 @@ class ModFolderEngine(BaseEngine):
                 src_root = tmp
 
             if not force:
-                conflicts = check_conflicts(tmp, self.mods_dir, load_manifest(), name)
+                conflicts = check_conflicts(tmp, self.mods_dir, load_manifest(self.game_slug), name)
                 if conflicts:
                     raise ConflictError(conflicts)
 
@@ -287,7 +287,7 @@ class ModFolderEngine(BaseEngine):
 
     def uninstall(self, mod_name: str) -> None:
         game_slug = self.profile.get("slug")
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             # Untracked folder in mods_dir (active or .disabled)
             for suffix in ("", ".disabled"):
@@ -312,7 +312,7 @@ class ModFolderEngine(BaseEngine):
                 elif candidate.is_dir():
                     shutil.rmtree(candidate)
             remove_staged_mod(game_slug, mod_name)
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
             return
 
@@ -356,14 +356,14 @@ class ModFolderEngine(BaseEngine):
             logger.warning("Partial uninstall of %s — %d file(s) not removed: %s",
                            mod_name, len(failed), failed)
         else:
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
 
     # ── List ──────────────────────────────────────────────────────────────────
 
     def list_mods(self) -> list[dict]:
         game_slug = self.profile.get("slug")
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         result = []
         tracked_names: set[str] = set()
         tracked_dirs: set[str] = set()
@@ -474,7 +474,7 @@ class ModFolderEngine(BaseEngine):
             deploy_mod_folder(game_slug, mod_name, self.mods_dir)
             logger.info(f"✓ enabled: {mod_name}")
             return
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         if mod_name in manifest:
             top = self._mod_top_dir(manifest[mod_name].get("files", []))
             if top is not None:
@@ -500,7 +500,7 @@ class ModFolderEngine(BaseEngine):
             undeploy_mod_folder(game_slug, mod_name, self.mods_dir)
             logger.info(f"✓ disabled: {mod_name}")
             return
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         if mod_name in manifest:
             top = self._mod_top_dir(manifest[mod_name].get("files", []))
             if top is not None and top.exists():

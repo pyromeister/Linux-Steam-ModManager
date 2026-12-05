@@ -228,7 +228,7 @@ class BepInExEngine(BaseEngine):
                 src_root = tmp
 
                 if not force:
-                    conflicts = check_conflicts(tmp, dest_root, load_manifest(), name)
+                    conflicts = check_conflicts(tmp, dest_root, load_manifest(self.game_slug), name)
                     if conflicts:
                         raise ConflictError(conflicts)
 
@@ -245,7 +245,7 @@ class BepInExEngine(BaseEngine):
                 src_root = tmp
 
                 if not force:
-                    conflicts = check_conflicts(tmp, self.plugins_dir, load_manifest(), name)
+                    conflicts = check_conflicts(tmp, self.plugins_dir, load_manifest(self.game_slug), name)
                     if conflicts:
                         raise ConflictError(conflicts)
 
@@ -295,7 +295,7 @@ class BepInExEngine(BaseEngine):
 
     def uninstall(self, mod_name: str) -> None:
         game_slug = self.profile.get("slug")
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             if mod_name in ("BepInEx", self.framework_name):
                 self._uninstall_framework_untracked()
@@ -317,7 +317,7 @@ class BepInExEngine(BaseEngine):
             elif link.is_dir():
                 shutil.rmtree(link)
             remove_staged_mod(game_slug, mod_name)
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
             return
 
@@ -355,14 +355,14 @@ class BepInExEngine(BaseEngine):
             logger.warning("Partial uninstall of %s — %d file(s) not removed: %s",
                            mod_name, len(failed), failed)
         else:
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
 
     # ── List ─────────────────────────────────────────────────────────────────
 
     def list_mods(self) -> list[dict]:
         game_slug = self.profile.get("slug")
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         result = []
         tracked_dll_names: set[str] = set()
 
@@ -423,7 +423,7 @@ class BepInExEngine(BaseEngine):
             deploy_mod_folder(game_slug, mod_name, self.plugins_dir)
             logger.info(f"✓ enabled: {mod_name}")
             return
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         if mod_name not in manifest:
             # Untracked DLL — locate by stem in plugins_dir
             disabled = self.plugins_dir / f"{mod_name}{DLL_EXT}.disabled"
@@ -443,7 +443,7 @@ class BepInExEngine(BaseEngine):
             undeploy_mod_folder(game_slug, mod_name, self.plugins_dir)
             logger.info(f"✓ disabled: {mod_name}")
             return
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         if mod_name not in manifest:
             # Untracked DLL — locate by stem in plugins_dir
             dll = self.plugins_dir / f"{mod_name}{DLL_EXT}"

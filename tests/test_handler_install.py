@@ -119,7 +119,7 @@ def test_install_one_with_real_staging_engines(window, tmp_path, monkeypatch, ls
         z.writestr("CoolMod/About/About.xml", "<ModMetaData><packageId>a.b</packageId></ModMetaData>")
         z.writestr("CoolMod/Cool.dll", b"dll")
     assert handler._install_one(window, archive, engine) is True, toasts(window)
-    assert load_manifest()
+    assert load_manifest(engine_name)
 
 
 # ── install_batch ────────────────────────────────────────────────────────────
@@ -173,6 +173,7 @@ def nexus_ready(window, monkeypatch, lsmm_data, tmp_path):
     monkeypatch.setattr(handler, "get_nexus_api_key", lambda: "key")
     monkeypatch.setattr(handler, "md5_file", lambda p: "abc")
     window.engine.profile = {"nexus_domain": "skyrimspecialedition"}
+    window.engine.game_slug = "skyrimse"
     record_install("CoolMod", tmp_path / "CoolMod.zip", [], game_slug="skyrimse")
     return window
 
@@ -181,18 +182,18 @@ def test_enrich_from_md5_adds_nexus_meta(nexus_ready, tmp_path, monkeypatch):
     hit = {"mod_id": 1, "file_id": 2, "version": "1.0", "url": "https://nexusmods.com/x"}
     monkeypatch.setattr(handler, "search_by_md5", lambda d, m, k: hit)
     handler._enrich_from_md5(nexus_ready, tmp_path / "CoolMod.zip", "CoolMod")
-    assert load_manifest()["CoolMod"]["nexus"] == hit
+    assert load_manifest("skyrimse")["CoolMod"]["nexus"] == hit
     nexus_ready._refresh_mods.assert_called_once()
 
 
 def test_enrich_from_md5_keeps_existing_meta(nexus_ready, tmp_path, monkeypatch):
     from lsmm.core.installer import save_manifest
-    manifest = load_manifest()
+    manifest = load_manifest("skyrimse")
     manifest["CoolMod"]["nexus"] = {"mod_id": 99}
-    save_manifest(manifest)
+    save_manifest(manifest, "skyrimse")
     monkeypatch.setattr(handler, "search_by_md5", lambda d, m, k: {"mod_id": 1, "file_id": 2})
     handler._enrich_from_md5(nexus_ready, tmp_path / "CoolMod.zip", "CoolMod")
-    assert load_manifest()["CoolMod"]["nexus"] == {"mod_id": 99}
+    assert load_manifest("skyrimse")["CoolMod"]["nexus"] == {"mod_id": 99}
 
 
 def test_enrich_from_md5_tolerates_lookup_errors(nexus_ready, tmp_path, monkeypatch):
@@ -200,7 +201,7 @@ def test_enrich_from_md5_tolerates_lookup_errors(nexus_ready, tmp_path, monkeypa
         raise OSError("offline")
     monkeypatch.setattr(handler, "search_by_md5", boom)
     handler._enrich_from_md5(nexus_ready, tmp_path / "CoolMod.zip", "CoolMod")
-    assert "nexus" not in load_manifest()["CoolMod"]
+    assert "nexus" not in load_manifest("skyrimse")["CoolMod"]
 
 
 def test_enrich_from_md5_skips_without_key_or_domain(window, tmp_path, monkeypatch):
@@ -275,7 +276,7 @@ def test_replace_mod_restores_old_version_when_new_install_fails(window, tmp_pat
     old.write_bytes(b"old")
     record_install("Cool", old, [], game_slug="g", archive_cache=old,
                    nexus_meta={"mod_id": 1, "file_id": 5, "version": "1.0"})
-    engine = MagicMock(supports_staging=False)
+    engine = MagicMock(supports_staging=False, game_slug="g")
     engine.install.side_effect = [RuntimeError("broken archive"), None]
     with pytest.raises(RuntimeError, match="broken archive"):
         handler.replace_mod(window, engine, "Cool", tmp_path / "Cool-2.0.zip", {"file_id": 9})

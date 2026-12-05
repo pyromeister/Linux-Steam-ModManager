@@ -64,7 +64,7 @@ def _is_smapi_internal(mod_dir: Path) -> bool:
 
 
 def adopt_untracked(mods_dir: Path, dry_run: bool) -> None:
-    manifest = load_manifest()
+    manifest = load_manifest(GAME_SLUG)
     already_manifest = set(manifest.keys())
 
     skipped_internal = []
@@ -136,7 +136,7 @@ def adopt_untracked(mods_dir: Path, dry_run: bool) -> None:
                 "nexus": None,
                 "adopted": True,
             }
-            save_manifest(manifest)
+            save_manifest(manifest, GAME_SLUG)
             adopted.append(mod_name)
 
         except Exception as e:
