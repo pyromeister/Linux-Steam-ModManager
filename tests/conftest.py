@@ -8,9 +8,54 @@ from pathlib import Path
 _TEST_HOME = tempfile.mkdtemp(prefix="lsmm-test-home-")
 os.environ["HOME"] = _TEST_HOME
 
+import socket  # noqa: E402
+
 import pytest  # noqa: E402
 
 from lsmm.core import installer, staging  # noqa: E402
+
+
+class NetworkAccessBlocked(RuntimeError):
+    """A test tried to reach the network without @pytest.mark.network.
+
+    Deliberately not an OSError, so code under test that catches network
+    errors cannot swallow it and the test fails loudly.
+    """
+
+
+@pytest.fixture(autouse=True)
+def block_network(request, monkeypatch):
+    """Fail any test that opens an internet connection unless marked ``network``.
+
+    Unix domain sockets (D-Bus, X11 for the GUI tests) stay allowed.
+    """
+    if request.node.get_closest_marker("network"):
+        yield
+        return
+
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def _blocked(what):
+        raise NetworkAccessBlocked(
+            f"{request.node.nodeid} tried to access the network ({what}); "
+            "mock it or mark the test with @pytest.mark.network"
+        )
+
+    def guarded_connect(sock, address):
+        if sock.family == socket.AF_UNIX:
+            return real_connect(sock, address)
+        _blocked(address)
+
+    def guarded_connect_ex(sock, address):
+        if sock.family == socket.AF_UNIX:
+            return real_connect_ex(sock, address)
+        _blocked(address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: _blocked(host))
+    yield
 
 
 @pytest.fixture(autouse=True)
