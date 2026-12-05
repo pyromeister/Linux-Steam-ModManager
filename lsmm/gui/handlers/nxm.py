@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 
+from lsmm.core.activity import ACTIVITY, ERROR, OK, WARNING
 from lsmm.core.config import ARCHIVES_DIR
 from lsmm.core.installer import ConflictError, ensure_archive_suffix
 from lsmm.core.nexus import NxmExpiredError, nxm_error_message as _nxm_error_message
@@ -15,6 +16,16 @@ def _glib():
     gi.require_version("Gtk", "4.0")
     from gi.repository import GLib as _GLib
     return _GLib
+
+
+def _target(nxm: dict) -> str:
+    return f"{nxm.get('game_domain')} mod {nxm.get('mod_id')} file {nxm.get('file_id')}"
+
+
+def _report(window, nxm: dict, exc: BaseException, message: str) -> None:
+    """Record a failed download and show a toast with a "Details" button."""
+    entry = ACTIVITY.add("Download", _target(nxm), ERROR, exc=exc, game=window._game_slug)
+    _glib().idle_add(window._toast_details, message, entry)
 
 
 def do_nxm_import(window, url: str, api_key: str):
@@ -40,7 +51,7 @@ def do_nxm_import(window, url: str, api_key: str):
             except Exception as link_err:
                 GLib.idle_add(window._progress_done)
                 GLib.idle_add(window.status_label.set_text, "Ready")
-                GLib.idle_add(window._toast, _nxm_error_message(link_err))
+                _report(window, nxm, link_err, _nxm_error_message(link_err))
                 return
 
             file_entry = None
@@ -87,6 +98,9 @@ def do_nxm_import(window, url: str, api_key: str):
                 if confirmed:
                     window.engine.install(dest, force=True, nexus_meta=nexus_meta)
                 else:
+                    ACTIVITY.add("Download", filename, WARNING,
+                                 f"Not installed: {len(ce.conflicts)} conflicting file(s)",
+                                 game=window._game_slug)
                     GLib.idle_add(window._progress_done)
                     GLib.idle_add(window.status_label.set_text, "Ready")
                     return
@@ -94,9 +108,13 @@ def do_nxm_import(window, url: str, api_key: str):
             GLib.idle_add(window._progress_done)
             GLib.idle_add(window.status_label.set_text, "Ready")
             GLib.idle_add(window._refresh_all)
+            ACTIVITY.add("Download", filename, OK, "Downloaded and installed from Nexus",
+                         game=window._game_slug)
             GLib.idle_add(window._toast, f"Installed: {filename}")
 
         except NxmExpiredError:
+            ACTIVITY.add("Download", _target(nxm), WARNING, "Download link expired",
+                         game=window._game_slug)
             GLib.idle_add(window._progress_done)
             GLib.idle_add(window.status_label.set_text, "Ready")
             GLib.idle_add(
@@ -105,9 +123,9 @@ def do_nxm_import(window, url: str, api_key: str):
                 "Click 'Mod Manager Download' on Nexus again.",
             )
         except Exception as e:
-            logger.error("NXM import error: %s", e)
+            logger.exception("NXM import error")
             GLib.idle_add(window._progress_done)
             GLib.idle_add(window.status_label.set_text, "Ready")
-            GLib.idle_add(window._toast, _nxm_error_message(e))
+            _report(window, nxm, e, _nxm_error_message(e))
 
     threading.Thread(target=run, daemon=True).start()

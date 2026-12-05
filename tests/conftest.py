@@ -86,3 +86,12 @@ def lsmm_data(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(installer, "BACKUPS_DIR", root / "backups")
     monkeypatch.setattr(staging, "STAGING_ROOT", root / "staging")
     return root
+
+
+@pytest.fixture(autouse=True)
+def reset_activity():
+    """Each test starts with an empty session activity log (#74)."""
+    from lsmm.core.activity import ACTIVITY
+    ACTIVITY.clear()
+    yield
+    ACTIVITY.clear()

@@ -36,7 +36,8 @@ def window():
 
 
 def toasts(win) -> list[str]:
-    return [c.args[0] for c in win._toast.call_args_list]
+    """Plain toasts and "Details" toasts, in call order."""
+    return [c.args[0] for c in win.mock_calls if c[0] in ("_toast", "_toast_details")]
 
 
 # ── _install_one ─────────────────────────────────────────────────────────────
@@ -210,3 +211,85 @@ def test_enrich_from_md5_skips_without_key_or_domain(window, tmp_path, monkeypat
     window.engine.profile = {}
     handler._enrich_from_md5(window, tmp_path / "x.zip", "x")  # no nexus_domain
     search.assert_not_called()
+
+
+# ── activity log + "Details" toasts (#73, #74) ───────────────────────────────
+
+def test_install_records_activity(window, tmp_path):
+    from lsmm.core.activity import ACTIVITY, OK
+    window._game_slug = "skyrimse"
+    handler._install_one(window, tmp_path / "m.zip", MagicMock(supports_staging=False))
+    entry = ACTIVITY.entries()[0]
+    assert (entry.action, entry.target, entry.status, entry.game) == ("Install", "m.zip", OK, "skyrimse")
+
+
+def test_install_failure_records_details_and_offers_details_toast(window, tmp_path):
+    from lsmm.core.activity import ACTIVITY, ERROR
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = RuntimeError("disk full")
+    handler._install_one(window, tmp_path / "m.zip", engine)
+    entry = ACTIVITY.entries()[0]
+    assert entry.status == ERROR and "RuntimeError: disk full" in entry.details
+    window._toast_details.assert_called_once_with("Failed: m.zip — disk full", entry)
+
+
+def test_declined_conflict_and_cancelled_fomod_are_warnings(window, tmp_path, monkeypatch):
+    from lsmm.core.activity import ACTIVITY, WARNING
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = ConflictError([("a.esp", "Other")])
+    monkeypatch.setattr(handler, "ask_conflict", lambda w, c, n: False)
+    handler._install_one(window, tmp_path / "a.zip", engine)
+    monkeypatch.setattr(handler, "detect_fomod", lambda path: object())
+    monkeypatch.setattr(handler, "ask_fomod", lambda w, c: None)
+    handler._install_one(window, tmp_path / "b.zip", engine)
+    fomod, conflict = ACTIVITY.entries()
+    assert conflict.status == fomod.status == WARNING
+    assert "1 conflicting file" in conflict.message
+    assert "FOMOD" in fomod.message
+
+
+def test_uninstall_records_activity(window):
+    from lsmm.core.activity import ACTIVITY, ERROR, OK
+    handler.do_uninstall(window, "Good")
+    window.engine.uninstall.side_effect = OSError("read-only file system")
+    handler.do_uninstall(window, "Bad")
+    bad, good = ACTIVITY.entries()
+    assert (good.target, good.status) == ("Good", OK)
+    assert (bad.target, bad.status) == ("Bad", ERROR)
+
+
+# ── replace_mod (updates, #74 follow-up) ─────────────────────────────────────
+
+def test_replace_mod_keeps_name_and_new_nexus_meta(window, tmp_path):
+    engine = MagicMock(supports_staging=True)
+    new = tmp_path / "Cool-2.0.zip"
+    meta = {"game_domain": "skyrimspecialedition", "mod_id": 1, "file_id": 9, "version": "2.0"}
+    handler.replace_mod(window, engine, "Cool", new, meta)
+    engine.uninstall.assert_called_once_with("Cool")
+    engine.install.assert_called_once_with(new, mod_name="Cool", force=True, nexus_meta=meta,
+                                           fomod_files=None, staging=True)
+
+
+def test_replace_mod_restores_old_version_when_new_install_fails(window, tmp_path, lsmm_data):
+    old = tmp_path / "Cool-1.0.zip"
+    old.write_bytes(b"old")
+    record_install("Cool", old, [], game_slug="g", archive_cache=old,
+                   nexus_meta={"mod_id": 1, "file_id": 5, "version": "1.0"})
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = [RuntimeError("broken archive"), None]
+    with pytest.raises(RuntimeError, match="broken archive"):
+        handler.replace_mod(window, engine, "Cool", tmp_path / "Cool-2.0.zip", {"file_id": 9})
+    restore = engine.install.call_args_list[1]
+    assert restore.args == (old,)
+    assert restore.kwargs["mod_name"] == "Cool"
+    assert restore.kwargs["nexus_meta"]["file_id"] == 5
+
+
+def test_replace_mod_cancelled_fomod_leaves_old_version(window, tmp_path, monkeypatch):
+    engine = MagicMock(supports_staging=False)
+    monkeypatch.setattr(handler, "detect_fomod", lambda path: object())
+    monkeypatch.setattr(handler, "ask_fomod", lambda w, c: None)
+    with pytest.raises(RuntimeError, match="FOMOD"):
+        handler.replace_mod(window, engine, "Cool", tmp_path / "new.zip", None)
+    engine.uninstall.assert_not_called()
+    engine.install.assert_not_called()
