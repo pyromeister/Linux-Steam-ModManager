@@ -1180,3 +1180,17 @@ def test_force_rejects_invalid_manifest_owner_before_filesystem_changes(engine, 
 
     assert destination.read_text() == "tracked"
     assert not list((tmp_path / "staging/cyberpunk_2077").glob(".Winner.takeover-*"))
+
+
+@pytest.mark.parametrize("dll", ["RED4ext.dll", "red4ext.dll"])
+def test_framework_check_path_points_into_lowercase_red4ext_folder(engine, dll):
+    """The Mod Engine page used to check "<game>/RED4ext", which does not exist on Linux."""
+    core = engine.game_root / "red4ext" / dll
+    core.parent.mkdir(parents=True)
+    core.write_bytes(b"dll")
+    assert engine.framework_check_path() == core
+    assert engine.framework_check_path().exists()
+
+
+def test_framework_check_path_before_install_names_the_real_location(engine):
+    assert engine.framework_check_path() == engine.game_root / "red4ext" / "RED4ext.dll"

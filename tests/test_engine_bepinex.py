@@ -288,3 +288,8 @@ def test_untracked_dll_disable_enable(engine):
     assert (engine.plugins_dir / "Loose.dll.disabled").exists()
     engine.enable_mod("Loose")
     assert (engine.plugins_dir / "Loose.dll").exists()
+
+
+def test_framework_check_path_defaults_to_framework_folder(make_engine):
+    engine = make_engine()
+    assert engine.framework_check_path() == engine.game_root / "BepInEx"
