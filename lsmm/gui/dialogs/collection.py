@@ -135,6 +135,7 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
 
 def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Widget:
     """Buttons that install every missing mod (Premium) or walk through them."""
+    from lsmm.gui.dialogs import modpack_guide
     from lsmm.gui.handlers import modpack
 
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -162,11 +163,12 @@ def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Wi
         return key
 
     def on_guided(_btn):
-        if not api_key_or_toast():
+        key = api_key_or_toast()
+        if not key:
             return
         mods = selected()
         dialog.close()
-        modpack.start_guided(window, mods, game_domain)
+        modpack_guide.start(window, mods, game_domain, key)
 
     def on_install_all(_btn):
         key = api_key_or_toast()
@@ -175,7 +177,7 @@ def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Wi
         mods = selected()
         dialog.close()
         modpack.install_all(window, mods, game_domain, key,
-                            on_not_premium=lambda: _show_free_account_dialog(window, mods, game_domain))
+                            on_not_premium=lambda: _show_free_account_dialog(window, mods, game_domain, key))
 
     guided_btn = Gtk.Button(label="Step by Step")
     guided_btn.set_tooltip_text(
@@ -193,8 +195,8 @@ def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Wi
     return box
 
 
-def _show_free_account_dialog(window, mods: list, game_domain: str):
-    from lsmm.gui.handlers import modpack
+def _show_free_account_dialog(window, mods: list, game_domain: str, api_key: str):
+    from lsmm.gui.dialogs import modpack_guide
 
     dialog = Adw.MessageDialog(
         transient_for=window,
@@ -212,6 +214,6 @@ def _show_free_account_dialog(window, mods: list, game_domain: str):
     dialog.set_default_response("guided")
     dialog.connect(
         "response",
-        lambda _d, r: modpack.start_guided(window, mods, game_domain) if r == "guided" else None,
+        lambda _d, r: modpack_guide.start(window, mods, game_domain, api_key) if r == "guided" else None,
     )
     dialog.present()

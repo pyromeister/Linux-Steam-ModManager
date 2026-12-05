@@ -6,6 +6,7 @@ collection) never install in parallel and never ask two conflict questions
 at once.
 """
 import logging
+import shutil
 import threading
 import time
 from collections import deque
@@ -76,12 +77,16 @@ def clear_queue() -> int:
     return dropped
 
 
-def enqueue(window, nxm: dict, api_key: str, quiet: bool = False) -> None:
-    """Queue one Nexus file for download and install; starts the worker if idle."""
+def enqueue(window, nxm: dict, api_key: str, quiet: bool = False, local_path=None) -> None:
+    """Queue one Nexus file for download and install; starts the worker if idle.
+
+    With ``local_path`` the file was already downloaded (e.g. by the browser)
+    and is only installed, with ``nxm`` as its Nexus metadata.
+    """
     global _running
-    logger.info("Queued Nexus download: %s", _target(nxm))
+    logger.info("Queued Nexus %s: %s", "file" if local_path else "download", _target(nxm))
     with _LOCK:
-        _QUEUE.append((window, nxm, api_key))
+        _QUEUE.append((window, nxm, api_key, local_path))
         start = not _running
         if start:
             _running = True
@@ -99,8 +104,8 @@ def _drain() -> None:
             with _LOCK:
                 if not _QUEUE:
                     return
-                window, nxm, api_key = _QUEUE.popleft()
-            ok = _download_and_install(window, nxm, api_key)
+                window, nxm, api_key, local_path = _QUEUE.popleft()
+            ok = _download_and_install(window, nxm, api_key, local_path)
             for listener in list(_LISTENERS):
                 try:
                     listener(window, nxm, ok)
@@ -127,8 +132,8 @@ def _download_link(nxm: dict, api_key: str) -> str:
     raise AssertionError("unreachable")
 
 
-def _download_and_install(window, nxm: dict, api_key: str) -> bool:
-    """Download one Nexus file and install it. Returns True on success."""
+def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> bool:
+    """Download one Nexus file (or take ``local_path``) and install it. True on success."""
     from lsmm.core import nexus
     GLib = _glib()
     waiting = pending()
@@ -142,15 +147,17 @@ def _download_and_install(window, nxm: dict, api_key: str) -> bool:
         idle_status("Ready")
 
     try:
-        idle_status(f"Getting download link from Nexus...{more}")
-        try:
-            dl_url = _download_link(nxm, api_key)
-        except NxmExpiredError:
-            raise
-        except Exception as link_err:
-            finish()
-            _report(window, nxm, link_err, _nxm_error_message(link_err))
-            return False
+        dl_url = None
+        if local_path is None:
+            idle_status(f"Getting download link from Nexus...{more}")
+            try:
+                dl_url = _download_link(nxm, api_key)
+            except NxmExpiredError:
+                raise
+            except Exception as link_err:
+                finish()
+                _report(window, nxm, link_err, _nxm_error_message(link_err))
+                return False
 
         file_entry = None
         try:
@@ -160,18 +167,23 @@ def _download_and_install(window, nxm: dict, api_key: str) -> bool:
         except Exception:
             expected_md5 = None
 
-        filename = nexus.nxm_archive_filename(dl_url, nxm, file_entry)
         slug = window._game_slug or "unknown"
-        dest = ARCHIVES_DIR / slug / filename
+        if local_path is not None:
+            dest = ARCHIVES_DIR / slug / local_path.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(local_path, dest)
+        else:
+            filename = nexus.nxm_archive_filename(dl_url, nxm, file_entry)
+            dest = ARCHIVES_DIR / slug / filename
 
-        idle_status(f"Downloading {filename}...{more}")
-        GLib.idle_add(window._progress_set, 0.0)
+            idle_status(f"Downloading {filename}...{more}")
+            GLib.idle_add(window._progress_set, 0.0)
 
-        def on_dl_progress(downloaded: int, total: int) -> None:
-            if total > 0:
-                GLib.idle_add(window._progress_set, downloaded / total)
+            def on_dl_progress(downloaded: int, total: int) -> None:
+                if total > 0:
+                    GLib.idle_add(window._progress_set, downloaded / total)
 
-        nexus.download_file(dl_url, dest, on_progress=on_dl_progress, expected_md5=expected_md5)
+            nexus.download_file(dl_url, dest, on_progress=on_dl_progress, expected_md5=expected_md5)
         # The CDN URL does not always carry the archive's extension; pick
         # the format from the file content so extract() can handle it.
         dest = ensure_archive_suffix(dest)
