@@ -74,7 +74,8 @@ def window():
 
 
 def toasts(win):
-    return [c.args[0] for c in win._toast.call_args_list]
+    """Plain toasts and "Details" toasts, in call order."""
+    return [c.args[0] for c in win.mock_calls if c[0] in ("_toast", "_toast_details")]
 
 
 # ── Parsing ──────────────────────────────────────────────────────────────────
@@ -188,3 +189,13 @@ def test_link_expiring_during_request(flow, window, monkeypatch):
     monkeypatch.setattr(nexus, "get_download_link", MagicMock(side_effect=nexus.NxmExpiredError("expired")))
     handler.do_nxm_import(window, URL, "key")
     assert "expired" in toasts(window)[0].lower()
+
+
+def test_nxm_failure_records_activity_with_details(flow, window, monkeypatch):
+    from lsmm.core.activity import ACTIVITY, ERROR
+    monkeypatch.setattr(nexus, "get_download_link", MagicMock(side_effect=RuntimeError("HTTP 500")))
+    handler.do_nxm_import(window, URL, "key")
+    entry = ACTIVITY.entries()[0]
+    assert (entry.action, entry.status) == ("Download", ERROR)
+    assert "HTTP 500" in entry.details
+    assert window._toast_details.call_args.args[1] is entry
