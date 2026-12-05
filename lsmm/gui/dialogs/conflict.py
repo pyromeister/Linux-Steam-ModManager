@@ -3,7 +3,41 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib
+from gi.repository import Adw, GLib, Gtk, Pango
+
+MAX_LISTED = 50
+
+
+def conflict_summary(mod_name: str, conflicts: list) -> str:
+    return (f"<b>{GLib.markup_escape_text(mod_name)}</b> would overwrite "
+            f"{len(conflicts)} file(s) from other mods:")
+
+
+def conflict_lines(conflicts: list) -> str:
+    lines = "\n".join(
+        f"• <tt>{GLib.markup_escape_text(rel)}</tt>\n"
+        f"   owned by <b>{GLib.markup_escape_text(owner)}</b>"
+        for rel, owner in conflicts[:MAX_LISTED]
+    )
+    if len(conflicts) > MAX_LISTED:
+        lines += f"\n… and {len(conflicts) - MAX_LISTED} more"
+    return lines
+
+
+def _conflict_list(conflicts: list) -> Gtk.ScrolledWindow:
+    """The file list scrolls, so many or long paths never outgrow a small screen."""
+    label = Gtk.Label()
+    label.set_markup(conflict_lines(conflicts))
+    label.set_wrap(True)
+    label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)  # long paths break anywhere
+    label.set_xalign(0)
+    label.set_selectable(True)
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_max_content_height(300)
+    scroll.set_propagate_natural_height(True)
+    scroll.set_child(label)
+    return scroll
 
 
 def show_conflict_dialog(
@@ -13,21 +47,12 @@ def show_conflict_dialog(
     event: threading.Event,
     result: list,
 ):
-    shown = conflicts[:6]
-    lines = "\n".join(
-        f"  • <tt>{GLib.markup_escape_text(rel)}</tt>\n"
-        f"    owned by <b>{GLib.markup_escape_text(owner)}</b>"
-        for rel, owner in shown
-    )
-    body = f"<b>{mod_name}</b> would overwrite {len(conflicts)} file(s) from other mods:\n\n{lines}"
-    if len(conflicts) > 6:
-        body += f"\n  … and {len(conflicts) - 6} more"
-
     dialog = Adw.MessageDialog(
         transient_for=window,
         heading="Mod Conflict Detected",
-        body=body,
+        body=conflict_summary(mod_name, conflicts),
     )
+    dialog.set_extra_child(_conflict_list(conflicts))
     dialog.set_body_use_markup(True)
     dialog.add_response("cancel", "Cancel")
     dialog.add_response("overwrite", "Install Anyway")

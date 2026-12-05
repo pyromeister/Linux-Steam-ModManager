@@ -104,7 +104,7 @@ def show_fomod_dialog(win, config: FomodConfig, callback) -> None:
 
             self._scroll = Gtk.ScrolledWindow()
             self._scroll.set_vexpand(True)
-            self._scroll.set_hscrollbar_policy(Gtk.PolicyType.NEVER)
+            self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
             self._back_btn = Gtk.Button(label="Back")
             self._back_btn.connect("clicked", lambda _: self._on_back())
