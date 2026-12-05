@@ -2,15 +2,19 @@ import logging
 import threading
 import time
 
-import gi
-gi.require_version("Gtk", "4.0")
-from gi.repository import GLib
-
 from lsmm.core.config import ARCHIVES_DIR
 from lsmm.core.installer import ConflictError, ensure_archive_suffix
 from lsmm.core.nexus import NxmExpiredError, nxm_error_message as _nxm_error_message
 
 logger = logging.getLogger(__name__)
+
+
+def _glib():
+    """Import GLib lazily so the NXM flow can be tested without GTK."""
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import GLib as _GLib
+    return _GLib
 
 
 def do_nxm_import(window, url: str, api_key: str):
@@ -28,6 +32,7 @@ def do_nxm_import(window, url: str, api_key: str):
         return
 
     def run():
+        GLib = _glib()
         try:
             GLib.idle_add(window.status_label.set_text, "Getting download link from Nexus...")
             try:

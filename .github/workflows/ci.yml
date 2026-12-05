@@ -62,7 +62,7 @@ jobs:
           pytest \
             --cov=lsmm \
             --cov-report=term-missing \
-            --cov-fail-under=21 \
+            --cov-fail-under=40 \
             tests/
 
   gui-smoke:
