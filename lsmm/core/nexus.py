@@ -24,9 +24,19 @@ class NxmExpiredError(RuntimeError):
     """Raised when an NXM link's expiry timestamp is in the past."""
 
 
+class NexusRateLimitError(RuntimeError):
+    """Raised on HTTP 429; ``retry_after`` is the server's wait hint in seconds."""
+
+    def __init__(self, retry_after: float | None = None):
+        super().__init__("Nexus API 429: rate limit reached")
+        self.retry_after = retry_after
+
+
 def nxm_error_message(exc: Exception) -> str:
     """Format a user-facing error string for an NXM download failure."""
     msg = str(exc)
+    if isinstance(exc, NexusRateLimitError):
+        return "Nexus rate limit reached — wait a while and try again"
     if "403" in msg:
         return "Nexus API key invalid or missing — get one at nexusmods.com → Account → API Keys"
     if "404" in msg:
@@ -105,12 +115,51 @@ def get_download_link(nxm: dict, api_key: str) -> str:
     try:
         data = json.loads(net.request(endpoint, headers=_api_headers(api_key)))
     except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise NexusRateLimitError(_retry_after(e)) from e
         body = e.read().decode(errors="replace")
         raise RuntimeError(f"Nexus API {e.code}: {body}") from e
 
     if not data:
         raise RuntimeError("Nexus returned empty download links list")
     return data[0]["URI"]
+
+
+def _retry_after(err: urllib.error.HTTPError) -> float | None:
+    try:
+        return float(err.headers.get("Retry-After"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+_PREMIUM_CACHE: dict[str, bool] = {}
+
+
+def is_premium(api_key: str) -> bool:
+    """True if the API key belongs to a Nexus Premium account.
+
+    Only Premium accounts may request download links without the key/expires
+    pair that a click on the website puts into the nxm:// link. The answer is
+    cached per key for the session. Raises RuntimeError if Nexus can't be asked.
+    """
+    if api_key in _PREMIUM_CACHE:
+        return _PREMIUM_CACHE[api_key]
+    endpoint = f"{NEXUS_API_BASE}/users/validate.json"
+    try:
+        data = json.loads(net.request(endpoint, headers=_api_headers(api_key)))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Nexus API {e.code}") from e
+    premium = bool(data.get("is_premium"))
+    _PREMIUM_CACHE[api_key] = premium
+    return premium
+
+
+def file_page_url(game_domain: str, mod_id: int, file_id: int | None = None) -> str:
+    """Nexus page for one file; ``nmm=1`` opens its "Mod Manager Download" view."""
+    url = f"https://www.nexusmods.com/{game_domain}/mods/{int(mod_id)}"
+    if file_id:
+        url += f"?tab=files&file_id={int(file_id)}&nmm=1"
+    return url
 
 
 def get_mod_files(game_domain: str, mod_id: int, api_key: str) -> list[dict]:
