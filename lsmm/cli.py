@@ -18,7 +18,6 @@ Usage:
 import logging
 import sys
 import argparse
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from lsmm.core.config import load_profile, LOG_PATH
@@ -29,12 +28,8 @@ logger = logging.getLogger(__name__)
 
 
 def _setup_logging() -> None:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(LOG_PATH, maxBytes=2 * 1024 * 1024, backupCount=3)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
-    logging.basicConfig(level=logging.DEBUG, handlers=[handler])
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
+    from lsmm.core.logsetup import setup_logging
+    setup_logging()
 
 
 def _load_engine(game: str):

@@ -51,6 +51,8 @@ def _populate_settings_page(page, window, dialog=None):
     )
     app_group.add(launch_check_row)
 
+    _add_diagnostics_group(page, window)
+
     # ── Nexus Mods ────────────────────────────────────────────────────────────
     nexus_group = Adw.PreferencesGroup()
     nexus_group.set_title("Nexus Mods")
@@ -165,3 +167,61 @@ def _populate_settings_page(page, window, dialog=None):
 
     check_btn.connect("clicked", _check)
     update_row.add_suffix(check_btn)
+
+
+def _add_diagnostics_group(page, window) -> None:
+    """Log level selector and "Export Logs" (issues #72, #75)."""
+    from lsmm.core import logsetup
+
+    group = Adw.PreferencesGroup()
+    group.set_title("Diagnostics")
+    group.set_description(f"Log file: {logsetup.config.LOG_PATH}")
+    page.add(group)
+
+    level_row = Adw.ComboRow()
+    level_row.set_title("Log level")
+    level_row.set_subtitle("How much detail is written to the log file")
+    level_row.set_model(Gtk.StringList.new(list(logsetup.LEVELS)))
+    level_row.set_selected(logsetup.LEVELS.index(logsetup.get_log_level()))
+    level_row.connect(
+        "notify::selected",
+        lambda row, _: logsetup.save_log_level(logsetup.LEVELS[row.get_selected()]),
+    )
+    group.add(level_row)
+
+    export_row = Adw.ActionRow()
+    export_row.set_title("Export logs")
+    export_row.set_subtitle("Zip with logs, system info and installed mods for bug reports (no API key)")
+    export_btn = Gtk.Button(label="Export…")
+    export_btn.set_valign(Gtk.Align.CENTER)
+    export_btn.connect("clicked", lambda _b: export_logs_dialog(window))
+    export_row.add_suffix(export_btn)
+    group.add(export_row)
+
+
+def export_logs_dialog(window) -> None:
+    """Ask where to save the diagnostics zip, then write it."""
+    import datetime
+
+    file_dialog = Gtk.FileDialog()
+    file_dialog.set_title("Export Logs")
+    file_dialog.set_initial_name(f"lsmm-logs-{datetime.date.today().isoformat()}.zip")
+    file_dialog.save(window, None, lambda d, r: _on_export_target(window, d, r))
+
+
+def _on_export_target(window, file_dialog, result) -> None:
+    from lsmm.core.diagnostics import export_logs
+
+    try:
+        target = file_dialog.save_finish(result)
+    except Exception:
+        return  # cancelled
+    if target is None or target.get_path() is None:
+        return
+    activity = getattr(window, "activity_lines", None)
+    try:
+        path = export_logs(target.get_path(), activity=activity() if callable(activity) else None)
+    except Exception as e:
+        window._toast(f"Export failed: {e}")
+        return
+    window._toast(f"Logs exported: {path.name}")

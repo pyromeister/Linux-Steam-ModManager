@@ -3,10 +3,8 @@ GTK4 + libadwaita GUI for Linux Steam ModManager.
 Entry point: ModManagerApp wraps ModManagerWindow.
 """
 
-import logging
 import signal
 import sys
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import gi
@@ -27,17 +25,12 @@ def _install_log_filter() -> None:
 
 ROOT = Path(__file__).parent.parent.parent
 
-from lsmm.core.config import LOG_PATH
 from lsmm.gui.window import ModManagerWindow
 
 
 def _setup_logging() -> None:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(LOG_PATH, maxBytes=2 * 1024 * 1024, backupCount=3)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
-    logging.basicConfig(level=logging.DEBUG, handlers=[handler])
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
+    from lsmm.core.logsetup import setup_logging
+    setup_logging()
 
 
 # ── Application ───────────────────────────────────────────────────────────────
