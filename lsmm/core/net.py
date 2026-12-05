@@ -5,6 +5,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from lsmm.core.limits import LimitExceededError, format_size
+
 log = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30
@@ -82,3 +84,35 @@ def request(
             wait = BACKOFF_BASE ** attempt
             log.warning("URL error on %s: %s, retry %d/%d in %.1fs", url, e, attempt + 1, max_retries, wait)
             time.sleep(wait)
+
+
+def stream_to_file(resp, fileobj, *, max_bytes: int, on_progress=None, on_chunk=None,
+                   chunk_size: int = 65536) -> int:
+    """Copy an HTTP response body into fileobj, enforcing max_bytes.
+
+    Rejects up front when Content-Length is larger than max_bytes and aborts
+    mid-stream once more than max_bytes arrive (the header can be missing or
+    wrong). The caller is responsible for deleting the partial file.
+    Returns the number of bytes written.
+    """
+    total = int(resp.headers.get("Content-Length", 0) or 0)
+    if total > max_bytes:
+        raise LimitExceededError(
+            f"Download is too large ({format_size(total)}; limit {format_size(max_bytes)})"
+        )
+    downloaded = 0
+    while True:
+        chunk = resp.read(chunk_size)
+        if not chunk:
+            break
+        downloaded += len(chunk)
+        if downloaded > max_bytes:
+            raise LimitExceededError(
+                f"Download exceeded the size limit of {format_size(max_bytes)} and was stopped"
+            )
+        fileobj.write(chunk)
+        if on_chunk:
+            on_chunk(chunk)
+        if on_progress:
+            on_progress(downloaded, total)
+    return downloaded
