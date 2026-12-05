@@ -19,6 +19,7 @@ DISK_SPACE_RESERVE = 512 * MiB       # keep this much free after extracting
 
 # Subprocesses
 UNRAR_TIMEOUT = 30 * 60              # seconds; large RARs on an SD card are slow
+REDMOD_TIMEOUT = 20 * 60             # seconds; REDmod deploy of many mods under Proton
 
 
 class LimitExceededError(RuntimeError):
