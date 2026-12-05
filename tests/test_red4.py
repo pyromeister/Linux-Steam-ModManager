@@ -192,6 +192,16 @@ def test_framework_detection_requires_core_and_proxy_artifacts(engine):
     assert engine.is_framework_installed() is True
 
 
+def test_framework_detection_accepts_upstream_dll_casing(engine):
+    """RED4ext releases use red4ext/RED4ext.dll on case-sensitive filesystems."""
+    (engine.game_root / "red4ext").mkdir(parents=True)
+    (engine.game_root / "red4ext/RED4ext.dll").write_bytes(b"core")
+    (engine.game_root / "bin/x64").mkdir(parents=True)
+    (engine.game_root / "bin/x64/winmm.dll").write_bytes(b"proxy")
+
+    assert engine.is_framework_installed() is True
+
+
 def test_red4ext_setup_uses_safe_extraction_and_configures_overrides(engine, tmp_path):
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as archive:

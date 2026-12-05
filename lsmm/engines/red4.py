@@ -138,12 +138,17 @@ class RED4Engine(BaseEngine):
         return warnings
 
     def is_framework_installed(self) -> bool:
-        core = self.game_root / "red4ext/red4ext.dll"
+        cores = (
+            self.game_root / "red4ext/RED4ext.dll",
+            self.game_root / "red4ext/red4ext.dll",
+        )
         proxies = (
             self.game_root / "bin/x64/version.dll",
             self.game_root / "bin/x64/winmm.dll",
         )
-        return core.is_file() and any(proxy.is_file() for proxy in proxies)
+        return any(core.is_file() for core in cores) and any(
+            proxy.is_file() for proxy in proxies
+        )
 
     def setup_launch(self) -> str:
         """Automatically merge RED4ext's version/winmm overrides into Steam."""
