@@ -79,6 +79,7 @@ def clear_queue() -> int:
 def enqueue(window, nxm: dict, api_key: str, quiet: bool = False) -> None:
     """Queue one Nexus file for download and install; starts the worker if idle."""
     global _running
+    logger.info("Queued Nexus download: %s", _target(nxm))
     with _LOCK:
         _QUEUE.append((window, nxm, api_key))
         start = not _running

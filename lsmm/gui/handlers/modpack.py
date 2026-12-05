@@ -24,8 +24,28 @@ def _glib():
     return _GLib
 
 
-def open_uri(uri: str) -> None:
-    subprocess.Popen(["xdg-open", uri])
+def open_uri(uri: str) -> bool:
+    """Open a web page in the default browser. Returns False if nothing opened.
+
+    Gio goes through the desktop portal inside Flatpak and does not tie the
+    browser's console output to LSMM. xdg-open is the fallback, with its
+    output silenced so browser warnings don't look like LSMM errors.
+    """
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+        if Gio.AppInfo.launch_default_for_uri(uri, None):
+            return True
+    except Exception as e:
+        logger.info("Gio could not open %s: %s", uri, e)
+    try:
+        subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError as e:
+        logger.warning("Could not open %s: %s", uri, e)
+        return False
 
 
 def missing_mods(collection_mods: list[dict], installed_ids: set, include_optional: bool = False) -> list[dict]:
@@ -77,7 +97,11 @@ class GuidedSession:
             return
         self.current = self.remaining[0]
         domain = self.current.get("game_domain") or self.game_domain
-        open_uri(file_page_url(domain, self.current["mod_id"], self.current.get("file_id")))
+        url = file_page_url(domain, self.current["mod_id"], self.current.get("file_id"))
+        logger.info("Modpack step %d/%d: opening %s", self.done + 1, self.total, url)
+        if not open_uri(url):
+            GLib.idle_add(self.window._toast, f"Could not open the browser — open {url} yourself")
+            return
         GLib.idle_add(
             self.window._toast,
             f"Mod {self.done + 1} of {self.total}: click “Mod Manager Download” for "
@@ -85,6 +109,7 @@ class GuidedSession:
         )
 
     def _on_download(self, window, nxm: dict, ok: bool) -> None:
+        logger.info("Modpack step: download of mod %s finished (ok=%s)", nxm.get("mod_id"), ok)
         if window is not self.window or not ok:
             return
         mod_id = int(nxm.get("mod_id") or 0)
