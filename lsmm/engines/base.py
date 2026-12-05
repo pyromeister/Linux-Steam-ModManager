@@ -110,3 +110,28 @@ class BaseEngine(ABC):
             if on_progress:
                 on_progress(index, len(mod_names))
         return failures
+
+    def apply_mod_states(self, states: dict[str, bool], on_progress=None) -> dict[str, Exception]:
+        """Enable and disable many mods at once, e.g. to load a profile.
+
+        ``states`` maps a mod name to the state it should have. Disables run
+        first, so files they free are available to the mods enabled after
+        them. Returns the mods that failed, mapped to their error;
+        ``on_progress(done, total)`` counts over both steps.
+        """
+        disable = [name for name, active in states.items() if not active]
+        enable = [name for name, active in states.items() if active]
+        total = len(disable) + len(enable)
+        failures: dict[str, Exception] = {}
+        if disable:
+            failures.update(self.set_mods_active(
+                disable, False,
+                on_progress=(lambda done, _t: on_progress(done, total)) if on_progress else None,
+            ))
+        if enable:
+            offset = len(disable)
+            failures.update(self.set_mods_active(
+                enable, True,
+                on_progress=(lambda done, _t: on_progress(offset + done, total)) if on_progress else None,
+            ))
+        return failures

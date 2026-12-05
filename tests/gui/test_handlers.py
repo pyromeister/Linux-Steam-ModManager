@@ -221,17 +221,62 @@ def profiles_dir(tmp_path, monkeypatch):
     return tmp_path / "profiles"
 
 
-def test_vanilla_disables_only_active_toggleable_mods(win, profiles_dir):
-    profiles._apply_system_profile(win, "Vanilla")
-    win.engine.disable_mod.assert_called_once_with("A")
-    win.engine.enable_mod.assert_not_called()
+@pytest.fixture()
+def sync_profile_load(monkeypatch):
+    """Run the profile worker thread and its idle callbacks inline."""
+    class SyncThread:
+        def __init__(self, target, daemon=None):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(profiles.threading, "Thread", SyncThread)
+    monkeypatch.setattr(profiles.GLib, "idle_add", lambda fn, *a: fn(*a))
+
+
+@pytest.fixture()
+def apply_win(win, sync_profile_load):
+    win._profile_loading = False
+    win._bulk_toggle_running = False
+    win.engine.apply_mod_states.return_value = {}
+    return win
+
+
+def test_vanilla_disables_only_active_toggleable_mods(apply_win, profiles_dir):
+    profiles._apply_system_profile(apply_win, "Vanilla")
+    apply_win.engine.apply_mod_states.assert_called_once()
+    assert apply_win.engine.apply_mod_states.call_args.args[0] == {"A": False}
     assert prof.get_active("skyrimse") == "Vanilla"
-    assert toasts(win) == ["Loaded: Vanilla"]
+    assert toasts(apply_win)[-1] == "Loaded: Vanilla"
+    apply_win._refresh_all.assert_called_once()
+    assert apply_win._profile_loading is False
 
 
-def test_all_mods_enables_inactive(win, profiles_dir):
-    profiles._apply_system_profile(win, "All Mods")
-    win.engine.enable_mod.assert_called_once_with("B")
+def test_all_mods_enables_inactive(apply_win, profiles_dir):
+    profiles._apply_system_profile(apply_win, "All Mods")
+    assert apply_win.engine.apply_mod_states.call_args.args[0] == {"B": True}
+
+
+def test_load_profile_reports_failed_mods(apply_win, profiles_dir):
+    apply_win.engine.apply_mod_states.return_value = {"B": ValueError("conflict")}
+    profiles.on_load_profile(apply_win, "All Mods")
+    assert toasts(apply_win)[-1] == "⚠ Loaded All Mods, 1 failed: B (conflict)"
+    assert prof.get_active("skyrimse") == "All Mods"
+
+
+def test_load_profile_refuses_while_bulk_toggle_runs(apply_win, profiles_dir):
+    apply_win._bulk_toggle_running = True
+    profiles.on_load_profile(apply_win, "All Mods")
+    apply_win.engine.apply_mod_states.assert_not_called()
+    assert "please wait" in toasts(apply_win)[-1]
+
+
+def test_load_missing_profile_shows_error(apply_win, profiles_dir):
+    profiles.on_load_profile(apply_win, "Gone")
+    apply_win.engine.apply_mod_states.assert_not_called()
+    assert toasts(apply_win)[-1] == "Profile not found: Gone"
+    assert prof.get_active("skyrimse") is None
 
 
 def test_new_profile_saves_active_mods_and_order(win, profiles_dir, fake_dialogs, monkeypatch):
@@ -253,13 +298,12 @@ def test_new_profile_requires_name_and_game(win, profiles_dir, fake_dialogs):
     assert toasts(win)[-1] == "Select a game first"
 
 
-def test_load_user_profile_applies_it(win, profiles_dir, monkeypatch):
+def test_load_user_profile_applies_it(apply_win, profiles_dir, monkeypatch):
     monkeypatch.setattr(profiles, "refresh_profiles_tab", lambda w: None)
     prof.save("skyrimse", "P", ["B"], ["B.esp"])
-    profiles.on_load_profile(win, "P")
-    win.engine.enable_mod.assert_called_once_with("B")
-    win.engine.disable_mod.assert_called_once_with("A")
-    win.engine.set_load_order.assert_called_once_with(["B.esp"])
+    profiles.on_load_profile(apply_win, "P")
+    assert apply_win.engine.apply_mod_states.call_args.args[0] == {"A": False, "B": True}
+    apply_win.engine.set_load_order.assert_called_once_with(["B.esp"])
     assert prof.get_active("skyrimse") == "P"
 
 

@@ -21,7 +21,10 @@ class ModRow(Gtk.ListBoxRow):
         self._check = Gtk.CheckButton()
         self._check.set_active(mod["active"])
         self._check.set_valign(Gtk.Align.CENTER)
-        self._check.connect("toggled", lambda btn: on_toggle(self.mod_name, btn.get_active()))
+        # Capture the name, not self: a handler that refers to the row keeps
+        # it (and its widgets) alive after the list is rebuilt.
+        name = mod["name"]
+        self._check.connect("toggled", lambda btn: on_toggle(name, btn.get_active()))
         box.append(self._check)
 
         label_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)

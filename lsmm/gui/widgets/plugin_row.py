@@ -58,12 +58,14 @@ class PluginRow(Gtk.ListBoxRow):
         if on_move:
             drag_source = Gtk.DragSource()
             drag_source.set_actions(Gdk.DragAction.MOVE)
-            drag_source.connect("prepare", self._drag_prepare)
-            drag_source.connect("drag-begin", self._drag_begin)
+            # Module-level handlers find the row through the controller: a
+            # bound method would keep every removed row alive (memory leak).
+            drag_source.connect("prepare", _on_drag_prepare)
+            drag_source.connect("drag-begin", _on_drag_begin)
             box.add_controller(drag_source)
 
             drop_target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-            drop_target.connect("drop", self._drag_drop)
+            drop_target.connect("drop", _on_drag_drop)
             box.add_controller(drop_target)
 
     def renumber(self, index: int) -> None:
@@ -83,3 +85,26 @@ class PluginRow(Gtk.ListBoxRow):
         if value != self.plugin_name and self._on_move:
             self._on_move(value, self.plugin_name)
         return True
+
+
+def _row_of(controller) -> "PluginRow | None":
+    widget = controller.get_widget()
+    while widget is not None and not isinstance(widget, PluginRow):
+        widget = widget.get_parent()
+    return widget
+
+
+def _on_drag_prepare(source, x, y):
+    row = _row_of(source)
+    return row._drag_prepare(source, x, y) if row else None
+
+
+def _on_drag_begin(source, drag):
+    row = _row_of(source)
+    if row:
+        row._drag_begin(source, drag)
+
+
+def _on_drag_drop(target, value, x, y):
+    row = _row_of(target)
+    return row._drag_drop(target, value, x, y) if row else False

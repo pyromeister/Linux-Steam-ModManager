@@ -1,11 +1,16 @@
 """Profiles tab builder and management handlers."""
 
+import logging
+import threading
+
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from lsmm.core import profiles as _prof
+
+logger = logging.getLogger(__name__)
 
 
 class _TabRef:
@@ -222,33 +227,83 @@ def on_new_profile(win, _btn):
     dialog.present()
 
 
-_TOGGLEABLE_KINDS = {"mod", "se_plugin", "unmanaged"}
-
-
 def _apply_system_profile(win, name: str):
-    if not win.engine:
+    load_profile(win, name)
+
+
+def _set_busy(win, busy: bool) -> None:
+    """Lock the mod list and the bulk buttons while a profile loads."""
+    win._bulk_toggle_running = busy
+    mods_list = getattr(win, "mods_list", None)
+    if mods_list is not None:
+        mods_list.set_sensitive(not busy)
+    if getattr(win, "enable_all_btn", None) is not None:
+        from lsmm.gui.handlers.bulk_toggle import update_bulk_toggle_sensitivity
+        update_bulk_toggle_sensitivity(win)
+
+
+def load_profile(win, name: str, slug: str | None = None) -> None:
+    """Load a profile in a worker thread; the window stays usable meanwhile.
+
+    The window's progress bar shows how many mods are done, and the lists are
+    refreshed once at the end instead of after every mod.
+    """
+    engine = win.engine
+    slug = slug or win._game_slug
+    if not engine or not slug:
         return
-    mods = win.engine.list_mods()
-    if name == "Vanilla":
-        for mod in mods:
-            if mod.get("active") and mod.get("kind") in _TOGGLEABLE_KINDS:
-                win.engine.disable_mod(mod["name"])
-    elif name == "All Mods":
-        for mod in mods:
-            if not mod.get("active") and mod.get("kind") in _TOGGLEABLE_KINDS:
-                win.engine.enable_mod(mod["name"])
-    _prof.set_active(win._game_slug, name)
-    win._refresh_all()
-    win._toast(f"Loaded: {name}")
+    if getattr(win, "_profile_loading", False) or getattr(win, "_bulk_toggle_running", False):
+        win._toast("Mods are still being switched, please wait…")
+        return
+    win._profile_loading = True
+    _set_busy(win, True)
+    win._progress_start_pulse()
+    win._toast(f"Loading profile: {name}…")
+
+    def _progress(done, total):
+        if total:
+            win._progress_set(done / total)
+        return False
+
+    def _done(result, error):
+        win._profile_loading = False
+        _set_busy(win, False)
+        win._progress_done()
+        if win._game_slug == slug:
+            win._refresh_all()
+        if error is not None:
+            win._toast(str(error) if isinstance(error, ValueError) else f"Could not load {name}: {error}")
+            return False
+        failed = result["failed"]
+        for mod, mod_error in failed.items():
+            logger.warning("Profile %s: could not switch %s: %s", name, mod, mod_error)
+        if failed:
+            first = sorted(failed)[0]
+            more = f" (+{len(failed) - 1} more)" if len(failed) > 1 else ""
+            win._toast(f"⚠ Loaded {name}, {len(failed)} failed: {first} ({failed[first]}){more}")
+        else:
+            win._toast(f"Loaded: {name}")
+        logger.info("Loaded profile %s: %d changed, %d failed",
+                    name, len(result["changed"]), len(failed))
+        return False
+
+    def _run():
+        try:
+            result = _prof.apply(
+                engine, slug, name,
+                on_progress=lambda d, t: GLib.idle_add(_progress, d, t),
+            )
+        except Exception as error:  # noqa: BLE001 - shown in the window
+            logger.exception("Loading profile %s failed", name)
+            GLib.idle_add(_done, None, error)
+            return
+        GLib.idle_add(_done, result, None)
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def on_load_profile(win, name: str):
-    if name in _prof.SYSTEM_PROFILES:
-        _apply_system_profile(win, name)
-    else:
-        from lsmm.gui.handlers.collection import apply_profile
-        apply_profile(win, win._game_slug, name)
-    refresh_profiles_tab(win)
+    load_profile(win, name)
 
 
 def on_check_modpack(win, name: str):

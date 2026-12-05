@@ -260,23 +260,6 @@ def _show_rename_dialog(window, popover, slug: str, old_name: str):
 
 
 def apply_profile(window, slug: str, name: str):
-    data = prof.get(slug, name)
-    if not data:
-        window._toast(f"Profile not found: {name}")
-        return
-
-    active_set = set(data.get("active_mods", []))
-    for mod in window.engine.list_mods():
-        if mod["kind"] == "mod":
-            if mod["name"] in active_set:
-                window.engine.enable_mod(mod["name"])
-            else:
-                window.engine.disable_mod(mod["name"])
-
-    order = data.get("load_order", [])
-    if order and window.engine.has_load_order:
-        window.engine.set_load_order(order)
-
-    prof.set_active(slug, name)
-    window._refresh_all()
-    window._toast(f"Loaded profile: {name}")
+    """Load a saved profile (in the background, see profiles.load_profile)."""
+    from lsmm.gui.handlers.profiles import load_profile
+    load_profile(window, name, slug)
