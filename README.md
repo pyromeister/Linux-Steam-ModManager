@@ -111,6 +111,17 @@ python3 -m venv --system-site-packages .venv
 ```
 
 The Python dependencies (`py7zr`, `defusedxml`) are installed by pip.
+
+To run straight from the checkout without installing, install the Python
+dependencies once and start the scripts in the repository root:
+
+```bash
+pip install -r requirements.txt
+python3 modlauncher-gui.py      # GUI
+python3 modlauncher.py --help   # CLI
+```
+
+If a dependency is missing, the scripts say which one and how to install it.
 `pip install ".[gui]"` additionally installs PyGObject from PyPI; only use it
 if your distribution does not package PyGObject.
 
