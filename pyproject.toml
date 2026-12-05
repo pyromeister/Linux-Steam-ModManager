@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0-or-later"}
 authors = [{name = "pyromeister"}]
-dependencies = ["py7zr>=0.20"]
+dependencies = ["py7zr>=0.20", "defusedxml>=0.7.1"]
 classifiers = [
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
@@ -22,6 +22,10 @@ lsmm = "lsmm.cli:main"
 lsmm-gui = "lsmm.gui.app:main"
 
 [project.optional-dependencies]
+# The GUI also needs GTK 4 and libadwaita 1.x with their introspection data
+# (system packages, see README "Installation"). Prefer the distribution's
+# PyGObject; this extra builds it from PyPI, which needs cairo and
+# gobject-introspection development headers. The CLI works without it.
 gui = ["PyGObject>=3.44"]
 dev = ["pytest>=7", "pytest-cov", "flake8"]
 

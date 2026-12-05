@@ -1,9 +1,10 @@
 """FOMOD XML installer parser — zip archives only."""
 
 import zipfile
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+
+from lsmm.core import safexml as SafeET
 
 _VALID_GROUP_TYPES = {
     "SelectExactlyOne", "SelectAny", "SelectAll", "SelectAtLeastOne", "SelectAtMostOne"
@@ -93,8 +94,8 @@ def _parse_step(el) -> FomodStep:
 
 def _parse_xml(xml_bytes: bytes) -> FomodConfig | None:
     try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
+        root = SafeET.fromstring(xml_bytes)
+    except SafeET.XML_ERRORS:
         return None
 
     mod_name = ""

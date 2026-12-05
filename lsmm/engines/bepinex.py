@@ -16,6 +16,8 @@ import zipfile
 from pathlib import Path
 
 
+from lsmm.core import net
+from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app
 from lsmm.core.installer import (
@@ -130,7 +132,7 @@ class BepInExEngine(BaseEngine):
             headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with net.urlopen(req, timeout=15) as resp:
                 release = json.loads(resp.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"GitHub API error {e.code}: {e.read().decode(errors='replace')}") from e
@@ -164,18 +166,11 @@ class BepInExEngine(BaseEngine):
         try:
             logger.info(f"Downloading {filename} ({version})...")
             dl_req = urllib.request.Request(dl_url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(dl_req, timeout=60) as resp:
-                total = int(resp.headers.get("Content-Length", 0))
-                downloaded = 0
+            with net.urlopen(dl_req, timeout=60) as resp:
                 with tmp_zip.open("wb") as f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if on_progress:
-                            on_progress(downloaded, total)
+                    net.stream_to_file(
+                        resp, f, max_bytes=MAX_FRAMEWORK_DOWNLOAD, on_progress=on_progress
+                    )
 
             logger.info(f"Extracting to {self.game_root}...")
             self.game_root.mkdir(parents=True, exist_ok=True)
@@ -212,6 +207,7 @@ class BepInExEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         """
         Install a mod archive. Archive layout detection:
@@ -240,7 +236,7 @@ class BepInExEngine(BaseEngine):
                 self.plugins_dir.mkdir(parents=True, exist_ok=True)
 
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest_root, game_slug, name)
+                installed, backups = install_files(src_root, dest_root, game_slug, name, bethesda_rules=False)
                 record_install(name, archive_path, installed, game_slug=game_slug,
                                archive_cache=archive_cache, backups=backups,
                                nexus_meta=nexus_meta)
@@ -256,7 +252,7 @@ class BepInExEngine(BaseEngine):
                 archive_cache = cache_archive(archive_path, game_slug)
                 self.plugins_dir.mkdir(parents=True, exist_ok=True)
 
-                if self.supports_staging:
+                if self.supports_staging and staging:
                     logger.info("Staging files...")
                     staging_dir = get_mod_staging_dir(game_slug, name)
                     if staging_dir.exists():
@@ -275,7 +271,9 @@ class BepInExEngine(BaseEngine):
                                    archive_cache=archive_cache, nexus_meta=nexus_meta)
                 else:
                     logger.info("Installing files...")
-                    installed, backups = install_files(src_root, self.plugins_dir, game_slug, name)
+                    installed, backups = install_files(
+                        src_root, self.plugins_dir, game_slug, name, bethesda_rules=False
+                    )
                     record_install(name, archive_path, installed, game_slug=game_slug,
                                    archive_cache=archive_cache, backups=backups,
                                    nexus_meta=nexus_meta)
@@ -408,6 +406,12 @@ class BepInExEngine(BaseEngine):
             for dll in sorted(self.plugins_dir.glob(f"*{DLL_EXT}")):
                 if dll.name not in tracked_dll_names:
                     result.append({"name": dll.stem, "active": True, "plugins": [], "kind": "se_plugin"})
+            # ...and untracked DLLs the user disabled, so they can be re-enabled
+            for disabled in sorted(self.plugins_dir.glob(f"*{DLL_EXT}.disabled")):
+                dll_name = disabled.name[: -len(".disabled")]
+                if dll_name not in tracked_dll_names and not (self.plugins_dir / dll_name).exists():
+                    result.append({"name": Path(dll_name).stem, "active": False, "plugins": [],
+                                   "kind": "se_plugin"})
 
         return result
 
@@ -427,7 +431,7 @@ class BepInExEngine(BaseEngine):
                 disabled.rename(self.plugins_dir / f"{mod_name}{DLL_EXT}")
             return
         for f_str in manifest[mod_name].get("files", []):
-            if f_str.endswith(DLL_EXT):
+            if Path(f_str).suffix.lower() == DLL_EXT:
                 disabled = Path(f_str + ".disabled")
                 if disabled.exists():
                     disabled.rename(Path(f_str))

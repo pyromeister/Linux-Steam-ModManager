@@ -21,6 +21,7 @@ from lsmm.core.utils import (
     find_game_by_nexus_domain as _find_game_by_nexus_domain,
 )
 from lsmm.gui.widgets.mod_row import ModRow, PendingModRow
+from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
 from lsmm.gui.handlers.updates import do_check_updates
@@ -210,6 +211,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._lo_page = self._view_stack.add_titled(self.load_order_panel, "load-order", "Load Order")
         self._lo_page.set_icon_name("view-list-symbolic")
         self._lo_page.set_visible(False)
+        self._view_stack.add_titled(
+            build_activity_tab(self), "activity", "Activity"
+        ).set_icon_name("document-open-recent-symbolic")
         self._view_stack.connect("notify::visible-child", self._on_tab_switched)
         view_switcher = Adw.ViewSwitcher()
         view_switcher.set_stack(self._view_stack)
@@ -924,3 +928,17 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _toast(self, message: str):
         toast = Adw.Toast(title=GLib.markup_escape_text(message))
         self.toast_overlay.add_toast(toast)
+
+    def _toast_details(self, message: str, entry) -> None:
+        """Toast for a failed operation with a "Details" button (issue #73)."""
+        from lsmm.gui.dialogs.details import show_details_dialog
+        toast = Adw.Toast(title=GLib.markup_escape_text(message))
+        toast.set_timeout(8)
+        toast.set_button_label("Details")
+        toast.connect("button-clicked", lambda _t: show_details_dialog(self, entry))
+        self.toast_overlay.add_toast(toast)
+
+    def activity_lines(self) -> list[str]:
+        """Activity entries for the log export."""
+        from lsmm.core.activity import ACTIVITY
+        return ACTIVITY.lines()

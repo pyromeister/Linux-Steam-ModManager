@@ -10,6 +10,8 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from lsmm.core import safexml as SafeET
+
 
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app
@@ -42,7 +44,7 @@ def _read_modsconfig() -> tuple[ET.ElementTree, ET.Element]:
     """Parse ModsConfig.xml. Returns (tree, activeMods element)."""
     if not MODSCONFIG_PATH.exists():
         raise FileNotFoundError(f"ModsConfig.xml not found: {MODSCONFIG_PATH}")
-    tree = ET.parse(MODSCONFIG_PATH)
+    tree = SafeET.parse(MODSCONFIG_PATH)
     root = tree.getroot()
     active_mods = root.find("activeMods")
     if active_mods is None:
@@ -69,11 +71,11 @@ def _read_about(mod_dir: Path) -> dict:
     if not about.exists():
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
     try:
-        root = ET.parse(about).getroot()
+        root = SafeET.parse(about).getroot()
         pkg = root.findtext("packageId") or mod_dir.name.lower()
         name = root.findtext("name") or mod_dir.name
         return {"packageId": pkg.strip().lower(), "name": name.strip()}
-    except ET.ParseError:
+    except SafeET.XML_ERRORS:
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
 
 
@@ -103,6 +105,7 @@ class RimWorldEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         """
         Extract archive into game_root/Mods/ (via staging if supports_staging).
@@ -131,7 +134,9 @@ class RimWorldEngine(BaseEngine):
             archive_cache = cache_archive(archive_path, game_slug)
             self.mods_dir.mkdir(parents=True, exist_ok=True)
 
-            if self.supports_staging:
+            use_staging = self.supports_staging and staging
+            staging_dir = None
+            if use_staging:
                 staging_dir = get_mod_staging_dir(game_slug, name)
                 if staging_dir.exists():
                     shutil.rmtree(staging_dir)
@@ -159,6 +164,8 @@ class RimWorldEngine(BaseEngine):
                 game_slug=game_slug,
                 archive_cache=archive_cache,
                 nexus_meta=nexus_meta,
+                staged=use_staging,
+                staging_path=staging_dir if use_staging else None,
             )
 
             self._activate_package(package_id)
@@ -218,6 +225,13 @@ class RimWorldEngine(BaseEngine):
         failed: list[str] = []
         deleted_dirs: set[Path] = set()
         for f_str in entry.get("files", []):
+            top = self._top_dir_in_mods(Path(f_str))
+            if top is not None:
+                deleted_dirs.add(top)
+        # Read packageIds before deleting: About.xml is gone afterwards.
+        package_ids = {_read_about(d)["packageId"] for d in deleted_dirs}
+
+        for f_str in entry.get("files", []):
             f = Path(f_str)
             try:
                 if f.exists():
@@ -225,21 +239,14 @@ class RimWorldEngine(BaseEngine):
             except OSError as e:
                 logger.warning("Could not remove %s: %s", f, e)
                 failed.append(f_str)
-            try:
-                rel = f.relative_to(self.mods_dir)
-                top = self.mods_dir / rel.parts[0]
-                deleted_dirs.add(top)
-            except ValueError:
-                pass
 
-        for d in deleted_dirs:
-            if d.exists():
-                shutil.rmtree(d, ignore_errors=True)
+        if not failed:
+            for d in deleted_dirs:
+                if d.exists():
+                    shutil.rmtree(d, ignore_errors=True)
 
-        # Remove from ModsConfig.xml (best-effort — might not know packageId)
-        for d in deleted_dirs:
-            about = _read_about(d) if d.exists() else {"packageId": d.name.lower()}
-            self._deactivate_package(about["packageId"])
+        for pkg_id in package_ids:
+            self._deactivate_package(pkg_id)
 
         if failed:
             logger.warning("Partial uninstall of %s — %d file(s) not removed: %s",
@@ -265,19 +272,7 @@ class RimWorldEngine(BaseEngine):
         for mod_name, entry in manifest.items():
             if entry.get("game") not in (None, game_slug):
                 continue
-            files = entry.get("files", [])
-            if not files:
-                continue
-            # Determine mod folder from first file
-            mod_dir = None
-            for f_str in files:
-                f = Path(f_str)
-                try:
-                    rel = f.relative_to(self.mods_dir)
-                    mod_dir = self.mods_dir / rel.parts[0]
-                    break
-                except ValueError:
-                    pass
+            mod_dir = self._mod_dir_for(mod_name, entry)
             if mod_dir is None:
                 continue
             tracked_dirs.add(mod_dir.name)
@@ -286,7 +281,7 @@ class RimWorldEngine(BaseEngine):
             result.append({
                 "name": mod_name, "display": about["name"],
                 "packageId": about["packageId"], "active": active, "plugins": [],
-                "nexus": entry.get("nexus"),
+                "kind": "mod", "nexus": entry.get("nexus"),
             })
 
         # Untracked mods in Mods/ dir
@@ -297,7 +292,8 @@ class RimWorldEngine(BaseEngine):
             active = about["packageId"] in active_ids
             result.append({
                 "name": mod_dir.name, "display": about["name"],
-                "packageId": about["packageId"], "active": active, "plugins": [], "untracked": True,
+                "packageId": about["packageId"], "active": active, "plugins": [], "kind": "mod",
+                "untracked": True,
             })
 
         return result
@@ -340,19 +336,38 @@ class RimWorldEngine(BaseEngine):
         game_slug = self._game_slug()
         entry = manifest.get(mod_name)
         if entry and entry.get("game") in (None, game_slug):
-            files = entry.get("files", [])
-            for f_str in files:
-                f = Path(f_str)
-                try:
-                    rel = f.relative_to(self.mods_dir)
-                    mod_dir = self.mods_dir / rel.parts[0]
-                    return _read_about(mod_dir)["packageId"]
-                except (ValueError, IndexError):
-                    pass
+            mod_dir = self._mod_dir_for(mod_name, entry)
+            if mod_dir is not None:
+                return _read_about(mod_dir)["packageId"]
         # Fallback: scan Mods/ by name
         candidate = self.mods_dir / mod_name
         if candidate.exists():
             return _read_about(candidate)["packageId"]
+        return None
+
+    def _top_dir_in_mods(self, path: Path) -> Path | None:
+        """Return the Mods/<folder> that contains path, or None if outside Mods/."""
+        for base in (self.mods_dir, self.mods_dir.resolve()):
+            try:
+                rel = path.relative_to(base)
+            except ValueError:
+                continue
+            if rel.parts:
+                return self.mods_dir / rel.parts[0]
+        return None
+
+    def _mod_dir_for(self, mod_name: str, entry: dict) -> Path | None:
+        """Locate a tracked mod's folder in Mods/.
+
+        Staged mods are deployed as Mods/<mod_name> symlinks, while their
+        manifest files point into the staging area, so check that first.
+        """
+        if is_staged(self._game_slug(), mod_name):
+            return self.mods_dir / mod_name
+        for f_str in entry.get("files", []):
+            top = self._top_dir_in_mods(Path(f_str))
+            if top is not None:
+                return top
         return None
 
     def _activate_package(self, package_id: str) -> None:

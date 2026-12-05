@@ -11,6 +11,7 @@ from lsmm.core.config import (
     save_se_installed_version,
 )
 from lsmm.core.installer import extract
+from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 from lsmm.core.nexus import download_file
 
 
@@ -121,7 +122,7 @@ class ScriptExtenderManager:
         tmp = Path(tmp_file.name)
         tmp_file.close()
         try:
-            download_file(url, tmp, on_progress=on_progress)
+            download_file(url, tmp, on_progress=on_progress, max_bytes=MAX_FRAMEWORK_DOWNLOAD)
             self._game_root.mkdir(parents=True, exist_ok=True)
             extract(tmp, self._game_root)
         finally:

@@ -18,7 +18,6 @@ Usage:
 import logging
 import sys
 import argparse
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from lsmm.core.config import load_profile, LOG_PATH
@@ -29,12 +28,8 @@ logger = logging.getLogger(__name__)
 
 
 def _setup_logging() -> None:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(LOG_PATH, maxBytes=2 * 1024 * 1024, backupCount=3)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
-    logging.basicConfig(level=logging.DEBUG, handlers=[handler])
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
+    from lsmm.core.logsetup import setup_logging
+    setup_logging()
 
 
 def _load_engine(game: str):
@@ -193,18 +188,27 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     parser = _build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    if args.command == "games":
-        cmd_games(None, args)
-        return
-
-    engine = _load_engine(args.game)
-    COMMANDS[args.command](engine, args)
+    try:
+        if args.command == "games":
+            cmd_games(None, args)
+            return 0
+        engine = _load_engine(args.game)
+        COMMANDS[args.command](engine, args)
+    except KeyboardInterrupt:
+        print("Aborted.", file=sys.stderr)
+        return 130
+    except Exception as e:  # noqa: BLE001 - CLI boundary: show a message, not a traceback
+        logger.exception("Command %r failed", args.command)
+        print(f"Error: {e}", file=sys.stderr)
+        print(f"Details: {LOG_PATH}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

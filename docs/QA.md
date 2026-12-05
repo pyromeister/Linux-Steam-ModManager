@@ -16,7 +16,7 @@ Run these for every pull request and every push to `main`:
 ```bash
 flake8 . --count --max-line-length=120 --exclude=__pycache__,.git
 pytest -m "not gui and not integration and not network and not manual" -q
-pytest --cov=lsmm --cov-report=term-missing --cov-fail-under=21 tests/
+pytest --cov=lsmm --cov-report=term-missing --cov-fail-under=40 tests/
 ```
 
 The coverage threshold is intentionally low for now because the repository
@@ -91,6 +91,21 @@ Available markers:
 - `integration`: slower multi-subsystem tests
 - `network`: requires external network access
 - `manual`: not run automatically
+
+### Test isolation guards
+
+`tests/conftest.py` enforces two things for every test:
+
+- **No network.** Any internet connection (DNS lookup or TCP/UDP connect)
+  fails with `NetworkAccessBlocked` unless the test is marked
+  `@pytest.mark.network`. Unix sockets (D-Bus, X11) stay allowed, so the GUI
+  tests are unaffected. Mock `lsmm.core.net.request` / `lsmm.core.net.urlopen`
+  instead. CI never runs `network` tests; run them locally with
+  `pytest -m network`.
+- **No real user data.** `HOME` points at a throwaway directory before `lsmm`
+  is imported, so manifest, staging, archive cache and config paths can never
+  touch the real ones. Use the `lsmm_data` fixture to get them under
+  `tmp_path` for a single test.
 
 Run all non-manual tests:
 

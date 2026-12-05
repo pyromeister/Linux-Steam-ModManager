@@ -1,15 +1,22 @@
 """Mod Engine tab builder and handlers."""
 
 import html
+import re
 import threading
 from pathlib import Path
 
 
 def _ver_tuple(v: str) -> tuple:
-    try:
-        return tuple(int(x) for x in v.split("."))
-    except (ValueError, AttributeError):
+    """Numeric version tuple. Tolerates a leading "v" and suffixes like "-beta".
+
+    "v5.4.23" -> (5, 4, 23); "4.1.10-beta.2" -> (4, 1, 10); unparsable -> (0,).
+    """
+    if not isinstance(v, str):
         return (0,)
+    m = re.match(r"\s*v?(\d+(?:\.\d+)*)", v, re.IGNORECASE)
+    if not m:
+        return (0,)
+    return tuple(int(x) for x in m.group(1).split("."))
 
 
 def _update_needed(installed: str, latest: str) -> bool:

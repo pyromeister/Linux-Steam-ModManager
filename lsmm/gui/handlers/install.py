@@ -2,6 +2,7 @@ import logging
 import threading
 from pathlib import Path
 
+from lsmm.core.activity import ACTIVITY, ERROR, OK, WARNING
 from lsmm.core.fomod import detect_fomod
 from lsmm.core.installer import ConflictError, load_manifest, save_manifest
 from lsmm.core.config import get_nexus_api_key
@@ -44,6 +45,17 @@ def ask_fomod(window, config) -> list | None:
     return result[0]
 
 
+def _game(window):
+    slug = getattr(window, "_game_slug", None)
+    return slug if isinstance(slug, str) else None
+
+
+def report_failure(window, action: str, target: str, exc: BaseException, message: str) -> None:
+    """Record a failed operation and show a toast with a "Details" button."""
+    entry = ACTIVITY.add(action, target, ERROR, exc=exc, game=_game(window))
+    _glib().idle_add(window._toast_details, message, entry)
+
+
 def _install_one(window, path, engine) -> bool:
     """Install a single archive. Returns True on success, False on failure."""
     logger.debug("_install_one: %s", path.name)
@@ -54,12 +66,14 @@ def _install_one(window, path, engine) -> bool:
         fomod_files = ask_fomod(window, config)
         if fomod_files is None:
             logger.debug("FOMOD dialog cancelled for %s", path.name)
+            ACTIVITY.add("Install", path.name, WARNING, "FOMOD installer cancelled", game=_game(window))
             return False
 
     staging_kwargs = {"staging": True} if engine.supports_staging else {}
     try:
         engine.install(path, fomod_files=fomod_files, **staging_kwargs)
         logger.debug("Install succeeded: %s", path.name)
+        ACTIVITY.add("Install", path.name, OK, game=_game(window))
         return True
     except ConflictError as ce:
         logger.debug("Conflict for %s: %d files — asking user", path.name, len(ce.conflicts))
@@ -68,17 +82,53 @@ def _install_one(window, path, engine) -> bool:
             try:
                 engine.install(path, force=True, fomod_files=fomod_files, **staging_kwargs)
                 logger.debug("Force-install succeeded: %s", path.name)
+                ACTIVITY.add("Install", path.name, OK, "Overwrote conflicting files", game=_game(window))
                 return True
             except Exception as e:
-                logger.error("Force-install failed: %s — %s", path.name, e)
-                _glib().idle_add(window._toast, f"Failed: {path.name} — {e}")
+                logger.exception("Force-install failed: %s", path.name)
+                report_failure(window, "Install", path.name, e, f"Failed: {path.name} — {e}")
                 return False
         logger.debug("Conflict not resolved — skipping %s", path.name)
+        ACTIVITY.add("Install", path.name, WARNING,
+                     f"Skipped: {len(ce.conflicts)} conflicting file(s)", game=_game(window))
         return False
     except Exception as e:
-        logger.error("Install failed: %s — %s", path.name, e)
-        _glib().idle_add(window._toast, f"Failed: {path.name} — {e}")
+        logger.exception("Install failed: %s", path.name)
+        report_failure(window, "Install", path.name, e, f"Failed: {path.name} — {e}")
         return False
+
+
+def replace_mod(window, engine, mod_name: str, archive: Path, nexus_meta: dict | None) -> None:
+    """Replace an installed mod with a newer archive, keeping its name.
+
+    The old version is removed first so files dropped by the new version do
+    not linger. If installing the new version fails, the old version is put
+    back from its cached archive (when there is one) and the error re-raised.
+    """
+    old_entry = load_manifest().get(mod_name) or {}
+    old_archive = old_entry.get("archive_cache") or old_entry.get("archive")
+    staging_kwargs = {"staging": True} if engine.supports_staging else {}
+
+    fomod_files = None
+    config = detect_fomod(archive)
+    if config is not None:
+        fomod_files = ask_fomod(window, config)
+        if fomod_files is None:
+            raise RuntimeError("FOMOD installer cancelled — mod not updated")
+
+    engine.uninstall(mod_name)
+    try:
+        engine.install(archive, mod_name=mod_name, force=True, nexus_meta=nexus_meta,
+                       fomod_files=fomod_files, **staging_kwargs)
+    except Exception:
+        logger.exception("Update install failed for %s — restoring old version", mod_name)
+        if old_archive and Path(old_archive).is_file():
+            try:
+                engine.install(Path(old_archive), mod_name=mod_name, force=True,
+                               nexus_meta=old_entry.get("nexus"), **staging_kwargs)
+            except Exception:
+                logger.exception("Restoring %s from %s failed", mod_name, old_archive)
+        raise
 
 
 def _enrich_from_md5(window, path: Path, mod_name: str) -> None:
@@ -166,7 +216,14 @@ def install_batch(window, paths: list):
 
 def do_uninstall(window, mod_name: str):
     def run():
-        window.engine.uninstall(mod_name)
+        try:
+            window.engine.uninstall(mod_name)
+        except Exception as e:
+            logger.exception("Uninstall failed: %s", mod_name)
+            _glib().idle_add(window._refresh_all)
+            report_failure(window, "Uninstall", mod_name, e, f"Uninstall failed: {mod_name} — {e}")
+            return
+        ACTIVITY.add("Uninstall", mod_name, OK, game=_game(window))
         _glib().idle_add(window._refresh_all)
         _glib().idle_add(window._update_setup_btn)
         _glib().idle_add(window._toast, f"Uninstalled: {mod_name}")

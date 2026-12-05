@@ -5,8 +5,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import GLib, Gtk
 
+from lsmm.core.activity import ACTIVITY, OK
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
-from lsmm.core.installer import ConflictError
 
 
 def do_check_updates(window, api_key: str):
@@ -49,18 +49,23 @@ def do_check_updates(window, api_key: str):
 
 
 def update_all_async(window, updates: list):
-    from lsmm.core.nexus import get_download_link, download_file
+    from lsmm.core.installer import ensure_archive_suffix
+    from lsmm.core.nexus import get_download_link, download_file, nxm_archive_filename
 
     api_key = get_nexus_api_key()
 
     def run():
+        from lsmm.gui.handlers.install import replace_mod, report_failure
+
         browser_mods = []
-        for mod_name, _old_fid, _new_ver, game_domain, mod_id, new_file_id, *_ in updates:
+        updated = 0
+        failed = 0
+        for mod_name, _old_fid, new_ver, game_domain, mod_id, new_file_id, *_ in updates:
             nxm = {"game_domain": game_domain, "mod_id": mod_id, "file_id": new_file_id}
             try:
                 GLib.idle_add(window.status_label.set_text, f"Updating {mod_name}…")
                 dl_url = get_download_link(nxm, api_key)
-                filename = dl_url.split("/")[-1].split("?")[0]
+                filename = nxm_archive_filename(dl_url, nxm)
                 slug = window._game_slug or "unknown"
                 dest = ARCHIVES_DIR / slug / filename
 
@@ -70,16 +75,22 @@ def update_all_async(window, updates: list):
 
                 GLib.idle_add(window._progress_set, 0.0)
                 download_file(dl_url, dest, on_progress=on_progress)
+                dest = ensure_archive_suffix(dest)
                 GLib.idle_add(window._progress_start_pulse)
-                try:
-                    window.engine.install(dest)
-                except ConflictError:
-                    window.engine.install(dest, force=True)
+                nexus_meta = dict(nxm)
+                if new_ver and new_ver != str(new_file_id):
+                    nexus_meta["version"] = new_ver
+                replace_mod(window, window.engine, mod_name, dest, nexus_meta)
+                ACTIVITY.add("Update", mod_name, OK, f"Updated to {new_ver}",
+                             game=window._game_slug)
+                updated += 1
             except Exception as e:
                 if "403" in str(e):
                     browser_mods.append((game_domain, mod_id, mod_name))
                 else:
-                    GLib.idle_add(window._toast, f"Update failed for {mod_name}: {e}")
+                    failed += 1
+                    report_failure(window, "Update", mod_name, e,
+                                   f"Update failed for {mod_name}: {e}")
 
         if browser_mods:
             GLib.idle_add(
@@ -94,8 +105,14 @@ def update_all_async(window, updates: list):
 
         GLib.idle_add(window._progress_done)
         GLib.idle_add(window.status_label.set_text, "Ready")
+        GLib.idle_add(window._refresh_all)
         if not browser_mods:
-            GLib.idle_add(window._refresh_all)
-            GLib.idle_add(window._toast, "All mods updated")
+            GLib.idle_add(window._toast, update_summary(updated, failed))
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def update_summary(updated: int, failed: int) -> str:
+    if failed == 0:
+        return "All mods updated" if updated else "Nothing updated"
+    return f"Updated {updated}/{updated + failed} — {failed} failed"

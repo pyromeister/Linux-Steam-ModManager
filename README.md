@@ -73,35 +73,66 @@ See [`flatpak/README.md`](flatpak/README.md) for local Flatpak build/run instruc
 
 **Option B — from source**
 
-1. Install system dependencies.
+LSMM needs Python 3.10+, GTK 4 and libadwaita 1.x with their GObject
+introspection data (PyGObject), and `unrar` for `.rar` archives. `.zip` and
+`.7z` are handled in Python (`py7zr`), so no 7-Zip binary is required.
 
-Ubuntu/Debian:
+1. Install the system packages.
+
+Ubuntu/Debian (`unrar` is in the *multiverse* / *non-free* component):
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 p7zip-full
+sudo apt install python3-venv python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 unrar
 ```
 
-Fedora:
+Fedora (`unrar` comes from RPM Fusion *nonfree*):
 
 ```bash
-sudo dnf install python3-gobject gtk4 libadwaita p7zip p7zip-plugins
+sudo dnf install python3-gobject gtk4 libadwaita unrar
 ```
 
 Arch:
 
 ```bash
-sudo pacman -S python-gobject gtk4 libadwaita p7zip
+sudo pacman -S python-gobject gtk4 libadwaita unrar
 ```
 
-2. Clone and install:
+2. Clone and install into a virtual environment. `--system-site-packages`
+   lets the venv use the distribution's PyGObject, which is much easier than
+   building it with pip (that needs the cairo and gobject-introspection
+   development headers):
 
 ```bash
 git clone https://github.com/pyromeister/Linux-Steam-ModManager.git
 cd Linux-Steam-ModManager
-pip install --user .
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install .
+.venv/bin/lsmm-gui
 ```
 
-Requirements: Python 3.10+, GTK4, libadwaita 1.x, and 7-Zip/p7zip.
+The Python dependencies (`py7zr`, `defusedxml`) are installed by pip.
+
+To run straight from the checkout without installing, install the Python
+dependencies once and start the scripts in the repository root:
+
+```bash
+pip install -r requirements.txt
+python3 modlauncher-gui.py      # GUI
+python3 modlauncher.py --help   # CLI
+```
+
+If a dependency is missing, the scripts say which one and how to install it.
+`pip install ".[gui]"` additionally installs PyGObject from PyPI; only use it
+if your distribution does not package PyGObject.
+
+Optional tools, used when present:
+
+| Tool | Used for |
+|---|---|
+| `unrar` | Installing `.rar` archives (without it, only `.rar` installs fail) |
+| [LOOT](https://loot.github.io/) (native or Flatpak) | "Sort with LOOT" for Bethesda games |
+| `protontricks` | Running REDmod deployment for Cyberpunk 2077 |
+| `xdg-open` | Opening Nexus pages and launching games through Steam |
 
 ---
 

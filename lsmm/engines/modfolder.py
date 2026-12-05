@@ -19,6 +19,7 @@ from pathlib import Path
 
 
 from lsmm.core import net
+from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app, get_path_overrides
 from lsmm.core.installer import (
@@ -136,18 +137,11 @@ class ModFolderEngine(BaseEngine):
                 asset["browser_download_url"],
                 headers={"User-Agent": USER_AGENT},
             )
-            with urllib.request.urlopen(dl_req, timeout=120) as resp:
-                total = int(resp.headers.get("Content-Length", 0))
-                downloaded = 0
+            with net.urlopen(dl_req, timeout=120) as resp:
                 with tmp_zip.open("wb") as f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if on_progress:
-                            on_progress(downloaded, total)
+                    net.stream_to_file(
+                        resp, f, max_bytes=MAX_FRAMEWORK_DOWNLOAD, on_progress=on_progress
+                    )
 
             with zipfile.ZipFile(tmp_zip) as outer:
                 dat_path = next(
@@ -232,6 +226,7 @@ class ModFolderEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         name = mod_name or archive_path.stem
         game_slug = self.profile.get("slug")
@@ -255,7 +250,7 @@ class ModFolderEngine(BaseEngine):
             archive_cache = cache_archive(archive_path, game_slug)
             self.mods_dir.mkdir(parents=True, exist_ok=True)
 
-            if self.supports_staging:
+            if self.supports_staging and staging:
                 logger.info("Staging files...")
                 staging_dir = get_mod_staging_dir(game_slug, name)
                 if staging_dir.exists():
@@ -279,7 +274,7 @@ class ModFolderEngine(BaseEngine):
             else:
                 dest = self.mods_dir / name
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest, game_slug, name)
+                installed, backups = install_files(src_root, dest, game_slug, name, bethesda_rules=False)
                 record_install(
                     name, archive_path, installed,
                     game_slug=game_slug, archive_cache=archive_cache,
@@ -320,6 +315,14 @@ class ModFolderEngine(BaseEngine):
             remove_from_manifest(mod_name)
             logger.info(f"✓ Uninstalled: {mod_name}")
             return
+
+        # A disabled copy-mode mod lives in "<top>.disabled"; restore the
+        # name first so the manifest paths match what is on disk.
+        top = self._mod_top_dir(entry.get("files", []))
+        if top is not None and not top.exists():
+            disabled_top = Path(str(top) + ".disabled")
+            if disabled_top.is_dir():
+                disabled_top.rename(top)
 
         failed: list[str] = []
         backups = entry.get("backups", {})
