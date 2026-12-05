@@ -272,7 +272,7 @@ def test_missing_mods_skips_installed_and_optional():
 @pytest.fixture()
 def opened(monkeypatch):
     uris = []
-    monkeypatch.setattr(modpack, "open_uri", uris.append)
+    monkeypatch.setattr(modpack, "open_uri", lambda uri: uris.append(uri) or True)
     return uris
 
 
@@ -322,3 +322,30 @@ def test_starting_a_new_guided_session_replaces_the_old_one(fake_nexus, window, 
     assert modpack._SESSION is second
     assert first._on_download not in handler._LISTENERS
     assert second._on_download in handler._LISTENERS
+
+
+# ── Opening the browser ──────────────────────────────────────────────────────
+
+def test_open_uri_falls_back_to_silent_xdg_open(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "gi", None)  # no Gio available
+    popen = MagicMock()
+    monkeypatch.setattr(modpack.subprocess, "Popen", popen)
+    assert modpack.open_uri("https://example.org") is True
+    args, kwargs = popen.call_args
+    assert args[0] == ["xdg-open", "https://example.org"]
+    assert kwargs["stdout"] is modpack.subprocess.DEVNULL
+    assert kwargs["stderr"] is modpack.subprocess.DEVNULL
+
+
+def test_open_uri_reports_failure(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "gi", None)
+    monkeypatch.setattr(modpack.subprocess, "Popen", MagicMock(side_effect=FileNotFoundError("xdg-open")))
+    assert modpack.open_uri("https://example.org") is False
+
+
+def test_guided_says_so_when_no_browser_opens(fake_nexus, window, monkeypatch):
+    monkeypatch.setattr(modpack, "open_uri", lambda uri: False)
+    modpack.start_guided(window, MODS, "stardewvalley")
+    assert toasts(window)[-1].startswith("Could not open the browser — open https://www.nexusmods.com/")
