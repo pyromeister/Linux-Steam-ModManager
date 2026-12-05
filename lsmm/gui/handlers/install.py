@@ -4,7 +4,9 @@ from pathlib import Path
 
 from lsmm.core.activity import ACTIVITY, ERROR, OK, WARNING
 from lsmm.core.fomod import detect_fomod
-from lsmm.core.installer import ConflictError, load_manifest, save_manifest
+from lsmm.core.installer import (
+    ArchiveVariantsError, ConflictError, VariantNotFoundError, load_manifest, save_manifest,
+)
 from lsmm.core.config import get_nexus_api_key
 from lsmm.core.nexus import md5_file, search_by_md5
 
@@ -45,6 +47,39 @@ def ask_fomod(window, config) -> list | None:
     return result[0]
 
 
+class InstallCancelled(Exception):
+    """The user closed a choice dialog (FOMOD, variant) without picking."""
+
+
+def ask_variant(window, variants: list[str], archive_name: str) -> str | None:
+    """Block the calling thread until the user picks one archive variant."""
+    from lsmm.gui.dialogs.variant import show_variant_dialog
+    event = threading.Event()
+    result = [None]
+    _glib().idle_add(show_variant_dialog, window, variants, archive_name, event, result)
+    event.wait()
+    return result[0]
+
+
+def install_with_choices(window, engine, path: Path, kwargs: dict) -> None:
+    """Run ``engine.install`` and ask for a variant when the archive has several.
+
+    The chosen variant is stored in ``kwargs`` so that a forced retry after a
+    conflict installs the same one. Raises InstallCancelled when the user
+    closes the dialog.
+    """
+    try:
+        engine.install(path, **kwargs)
+    except ArchiveVariantsError as error:
+        if not error.variants or "variant" in kwargs:
+            raise
+        choice = ask_variant(window, error.variants, path.name)
+        if choice is None:
+            raise InstallCancelled("No variant chosen") from error
+        kwargs["variant"] = choice
+        engine.install(path, **kwargs)
+
+
 def _game(window):
     slug = getattr(window, "_game_slug", None)
     return slug if isinstance(slug, str) else None
@@ -69,9 +104,11 @@ def _install_one(window, path, engine) -> bool:
             ACTIVITY.add("Install", path.name, WARNING, "FOMOD installer cancelled", game=_game(window))
             return False
 
-    staging_kwargs = {"staging": True} if engine.supports_staging else {}
+    kwargs = {"fomod_files": fomod_files}
+    if engine.supports_staging:
+        kwargs["staging"] = True
     try:
-        engine.install(path, fomod_files=fomod_files, **staging_kwargs)
+        install_with_choices(window, engine, path, kwargs)
         logger.debug("Install succeeded: %s", path.name)
         ACTIVITY.add("Install", path.name, OK, game=_game(window))
         return True
@@ -80,7 +117,7 @@ def _install_one(window, path, engine) -> bool:
         confirmed = ask_conflict(window, ce.conflicts, path.name)
         if confirmed:
             try:
-                engine.install(path, force=True, fomod_files=fomod_files, **staging_kwargs)
+                engine.install(path, force=True, **kwargs)
                 logger.debug("Force-install succeeded: %s", path.name)
                 ACTIVITY.add("Install", path.name, OK, "Overwrote conflicting files", game=_game(window))
                 return True
@@ -91,6 +128,9 @@ def _install_one(window, path, engine) -> bool:
         logger.debug("Conflict not resolved — skipping %s", path.name)
         ACTIVITY.add("Install", path.name, WARNING,
                      f"Skipped: {len(ce.conflicts)} conflicting file(s)", game=_game(window))
+        return False
+    except InstallCancelled:
+        ACTIVITY.add("Install", path.name, WARNING, "No variant chosen", game=_game(window))
         return False
     except Exception as e:
         logger.exception("Install failed: %s", path.name)
@@ -116,16 +156,31 @@ def replace_mod(window, engine, mod_name: str, archive: Path, nexus_meta: dict |
         if fomod_files is None:
             raise RuntimeError("FOMOD installer cancelled — mod not updated")
 
+    kwargs = {"mod_name": mod_name, "force": True, "nexus_meta": nexus_meta,
+              "fomod_files": fomod_files, **staging_kwargs}
+    old_variant = old_entry.get("variant")
+    if old_variant:
+        kwargs["variant"] = old_variant
+
     engine.uninstall(mod_name)
     try:
-        engine.install(archive, mod_name=mod_name, force=True, nexus_meta=nexus_meta,
-                       fomod_files=fomod_files, **staging_kwargs)
+        try:
+            install_with_choices(window, engine, archive, kwargs)
+        except VariantNotFoundError:
+            if kwargs.get("variant") != old_variant or not old_variant:
+                raise
+            # The new release renamed its variant folders: ask again.
+            kwargs.pop("variant")
+            install_with_choices(window, engine, archive, kwargs)
     except Exception:
         logger.exception("Update install failed for %s — restoring old version", mod_name)
         if old_archive and Path(old_archive).is_file():
+            restore = {"mod_name": mod_name, "force": True,
+                       "nexus_meta": old_entry.get("nexus"), **staging_kwargs}
+            if old_variant:
+                restore["variant"] = old_variant
             try:
-                engine.install(Path(old_archive), mod_name=mod_name, force=True,
-                               nexus_meta=old_entry.get("nexus"), **staging_kwargs)
+                engine.install(Path(old_archive), **restore)
             except Exception:
                 logger.exception("Restoring %s from %s failed", mod_name, old_archive)
         raise

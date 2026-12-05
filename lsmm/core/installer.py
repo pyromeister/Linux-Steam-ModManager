@@ -670,6 +670,34 @@ def check_conflicts_fomod(
     return conflicts
 
 
+class ArchiveVariantsError(ValueError):
+    """The archive holds alternative versions of the same files.
+
+    Many mods (often Cyberpunk ones) ship options as sibling folders (e.g. "Option A/",
+    "Option B/") that each contain the same file names. Only one of them
+    can be installed; ``variants`` lists the folder names to choose from.
+    """
+
+    def __init__(self, variants: list[str], collisions: list[str]):
+        self.variants = variants
+        self.collisions = collisions
+        if variants:
+            message = (
+                "This archive contains several alternative versions "
+                f"({', '.join(variants)}). Choose one of them to install."
+            )
+        else:
+            message = (
+                "This archive contains different files that would be "
+                f"installed to the same place: {', '.join(collisions[:3])}"
+            )
+        super().__init__(message)
+
+
+class VariantNotFoundError(ValueError):
+    """A remembered variant folder is not in this archive (e.g. renamed)."""
+
+
 class ConflictError(Exception):
     """Raised when installing a mod would overwrite files owned by another mod."""
     def __init__(self, conflicts: list[tuple[str, str]]):
