@@ -10,8 +10,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import defusedxml.ElementTree as SafeET
-from defusedxml import DefusedXmlException
+from lsmm.core import safexml as SafeET
 
 
 from lsmm.engines.base import BaseEngine
@@ -76,7 +75,7 @@ def _read_about(mod_dir: Path) -> dict:
         pkg = root.findtext("packageId") or mod_dir.name.lower()
         name = root.findtext("name") or mod_dir.name
         return {"packageId": pkg.strip().lower(), "name": name.strip()}
-    except (ET.ParseError, DefusedXmlException):
+    except SafeET.XML_ERRORS:
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
 
 

@@ -37,3 +37,12 @@ def test_readme_lists_system_dependencies_for_each_distro():
     for command in ("sudo apt install", "sudo dnf install", "sudo pacman -S"):
         line = next(line for line in readme.splitlines() if line.startswith(command))
         assert "unrar" in line and ("gtk4" in line or "gtk-4.0" in line), line
+
+
+def test_requirements_txt_matches_pyproject():
+    lines = (ROOT / "requirements.txt").read_text().splitlines()
+    reqs = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    if tomllib is None:
+        pytest.skip("tomllib needs Python 3.11+")
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert sorted(reqs) == sorted(deps)
