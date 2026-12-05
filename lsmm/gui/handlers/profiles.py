@@ -164,6 +164,13 @@ def _make_profile_row(win, name, data, active_name, slug, mods_overview=None):
     load_btn.connect("clicked", lambda _b, n=name: on_load_profile(win, n))
     row.add_suffix(load_btn)
 
+    if data.get("collection_mods"):
+        mods_btn = Gtk.Button(label="Install Missing…")
+        mods_btn.set_valign(Gtk.Align.CENTER)
+        mods_btn.set_tooltip_text("Show which modpack mods are missing and install them")
+        mods_btn.connect("clicked", lambda _b, n=name: on_check_modpack(win, n))
+        row.add_suffix(mods_btn)
+
     rename_btn = Gtk.Button(label="Rename")
     rename_btn.set_valign(Gtk.Align.CENTER)
     rename_btn.add_css_class("flat")
@@ -242,6 +249,12 @@ def on_load_profile(win, name: str):
         from lsmm.gui.handlers.collection import apply_profile
         apply_profile(win, win._game_slug, name)
     refresh_profiles_tab(win)
+
+
+def on_check_modpack(win, name: str):
+    """Open the modpack's mod list with "Install All" / "Step by Step"."""
+    from lsmm.gui.dialogs.collection import show_collection_mods_dialog
+    show_collection_mods_dialog(win, name, win._game_slug)
 
 
 def on_delete_profile(win, name: str):

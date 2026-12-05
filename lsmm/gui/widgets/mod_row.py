@@ -119,7 +119,8 @@ class PendingModRow(Gtk.ListBoxRow):
             label_box.append(opt)
 
         if game_domain and mod.get("mod_id"):
-            uri = f"https://www.nexusmods.com/{game_domain}/mods/{mod['mod_id']}"
+            from lsmm.core.nexus import file_page_url
+            uri = file_page_url(mod.get("game_domain") or game_domain, mod["mod_id"], mod.get("file_id"))
             link_btn = Gtk.LinkButton(uri=uri, label="Open on Nexus")
             link_btn.set_valign(Gtk.Align.CENTER)
             link_btn.add_css_class("caption")
