@@ -292,3 +292,31 @@ def test_refresh_profiles_tab_without_game(win, profiles_dir):
     profiles.refresh_profiles_tab(win)
     assert win._profiles_no_game.get_visible()
     assert not win._profiles_scroll.get_visible()
+
+
+def _suffix_buttons(row):
+    """Labels of the buttons in an Adw.ActionRow's suffix area."""
+    labels, stack = [], [row]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.Button) and w.get_label():
+            labels.append(w.get_label())
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    return labels
+
+
+def test_modpack_profile_offers_install_missing(win, profiles_dir, monkeypatch):
+    opened = []
+    monkeypatch.setattr("lsmm.gui.dialogs.collection.show_collection_mods_dialog",
+                        lambda w, name, slug: opened.append((name, slug)))
+    plain = profiles._make_profile_row(win, "Plain", {"active_mods": []}, None, "skyrimse")
+    pack = profiles._make_profile_row(
+        win, "Pack", {"active_mods": [], "collection_mods": [{"mod_id": 1, "name": "A"}]}, None, "skyrimse")
+    assert "Install Missing…" not in _suffix_buttons(plain)
+    assert "Install Missing…" in _suffix_buttons(pack)
+    win._game_slug = "skyrimse"
+    profiles.on_check_modpack(win, "Pack")
+    assert opened == [("Pack", "skyrimse")]
