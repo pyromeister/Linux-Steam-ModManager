@@ -117,3 +117,53 @@ def is_dirty(game_slug: str, name: str, current_active: list[str]) -> bool:
     if entry is None:
         return False
     return set(entry.get("active_mods", [])) != set(current_active)
+
+
+# ── Applying a profile ────────────────────────────────────────────────────────
+
+# Kinds a system profile ("Vanilla", "All Mods") switches on or off.
+TOGGLEABLE_KINDS = frozenset({"mod", "se_plugin", "unmanaged"})
+
+
+def target_states(mods: list[dict], name: str, data: dict | None = None) -> dict[str, bool]:
+    """The mods whose state has to change to load profile ``name``.
+
+    ``mods`` is the engine's list_mods(); ``data`` the saved profile (unused
+    for system profiles). Mods already in the wanted state are left out, so
+    loading a profile only touches what differs.
+    """
+    if name == "Vanilla":
+        return {m["name"]: False for m in mods
+                if m.get("active") and m.get("kind") in TOGGLEABLE_KINDS}
+    if name == "All Mods":
+        return {m["name"]: True for m in mods
+                if not m.get("active") and m.get("kind") in TOGGLEABLE_KINDS}
+    wanted = set((data or {}).get("active_mods", []))
+    states = {}
+    for mod in mods:
+        if mod.get("kind") != "mod":
+            continue
+        active = mod["name"] in wanted
+        if bool(mod.get("active")) != active:
+            states[mod["name"]] = active
+    return states
+
+
+def apply(engine, game_slug: str, name: str, on_progress=None) -> dict:
+    """Load profile ``name``: switch the mods that differ, then the load order.
+
+    Runs without the GUI, so the window can call it from a worker thread.
+    Returns ``{"changed": [...], "failed": {name: error}}``. Raises
+    ValueError when a user profile does not exist.
+    """
+    data = None
+    if name not in SYSTEM_PROFILES:
+        data = get(game_slug, name)
+        if not data:
+            raise ValueError(f"Profile not found: {name}")
+    states = target_states(engine.list_mods(), name, data)
+    failed = engine.apply_mod_states(states, on_progress=on_progress) if states else {}
+    if data and data.get("load_order") and engine.has_load_order:
+        engine.set_load_order(data["load_order"])
+    set_active(game_slug, name)
+    return {"changed": [n for n in states if n not in failed], "failed": dict(failed)}

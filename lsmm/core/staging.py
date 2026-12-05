@@ -60,16 +60,37 @@ def is_staged(game_slug: str | None, mod_name: str) -> bool:
     return any(staging_dir.rglob("*"))
 
 
+def scan_staged(game_slug: str, mod_name: str) -> tuple[list[Path], bool]:
+    """Relative paths of the staged files, and whether the tree has symlinks.
+
+    One ``scandir`` walk; a tree without symlinks lets callers derive
+    resolved paths by joining instead of resolving every file.
+    """
+    staging_dir = get_mod_staging_dir(game_slug, mod_name)
+    files: list[Path] = []
+    has_links = False
+    pending = [(staging_dir, Path())]
+    while pending:
+        folder, relative = pending.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                has_links = True
+                if entry.is_file():
+                    files.append(relative / entry.name)
+            elif entry.is_dir():
+                pending.append((Path(entry.path), relative / entry.name))
+            elif entry.is_file():
+                files.append(relative / entry.name)
+    return files, has_links
+
+
 def staged_files(game_slug: str, mod_name: str) -> list[Path]:
     """Return relative paths of all files in the staging dir."""
-    staging_dir = get_mod_staging_dir(game_slug, mod_name)
-    if not staging_dir.exists():
-        return []
-    return [
-        f.relative_to(staging_dir)
-        for f in staging_dir.rglob("*")
-        if f.is_file()
-    ]
+    return scan_staged(game_slug, mod_name)[0]
 
 
 def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
@@ -79,11 +100,18 @@ def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
     Returns list of deployed destination paths.
     """
     staging_dir = get_mod_staging_dir(game_slug, mod_name)
+    files, has_links = scan_staged(game_slug, mod_name)
+    # Without symlinks in the staged tree, the resolved staging folder plus
+    # the relative path is the resolved file: no per-file resolve() needed.
+    resolved_dir = None if has_links else staging_dir.resolve()
     deployed: list[Path] = []
-    for rel in staged_files(game_slug, mod_name):
-        src = (staging_dir / rel).resolve()
+    made_dirs: set[Path] = set()
+    for rel in files:
+        src = resolved_dir / rel if resolved_dir else (staging_dir / rel).resolve()
         dst = dest_root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.parent not in made_dirs:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            made_dirs.add(dst.parent)
         if dst.exists() or dst.is_symlink():
             dst.unlink()
         try:
@@ -94,6 +122,19 @@ def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
     return deployed
 
 
+def _plain_link_into(link: Path, prefix: str) -> bool:
+    """True if ``link`` points straight to an absolute path under ``prefix``."""
+    try:
+        target = os.readlink(link)
+    except OSError:
+        return False
+    return (
+        target.startswith(prefix)
+        and "/../" not in target and not target.endswith("/..")
+        and "/./" not in target and "//" not in target
+    )
+
+
 def undeploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> None:
     """
     Remove deployed files from dest_root for the given mod.
@@ -102,14 +143,21 @@ def undeploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> None:
     """
     import filecmp
     staging_dir = get_mod_staging_dir(game_slug, mod_name).resolve()
-    for rel in staged_files(game_slug, mod_name):
+    files, has_links = scan_staged(game_slug, mod_name)
+    prefix = str(staging_dir) + os.sep
+    for rel in files:
         dst = dest_root / rel
         removed = False
         if dst.is_symlink():
-            try:
-                target = dst.resolve()
-            except OSError:
-                target = Path(os.readlink(dst)).resolve()
+            if not has_links and _plain_link_into(dst, prefix):
+                # What deploy_mod wrote: an absolute link into a staging
+                # tree without symlinks, so it resolves to itself.
+                target = staging_dir
+            else:
+                try:
+                    target = dst.resolve()
+                except OSError:
+                    target = Path(os.readlink(dst)).resolve()
             if target.is_relative_to(staging_dir):
                 dst.unlink()
                 removed = True

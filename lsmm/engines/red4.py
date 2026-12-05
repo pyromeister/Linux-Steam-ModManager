@@ -9,6 +9,7 @@ import copy
 import filecmp
 import json
 import logging
+import os
 import re
 import shutil
 import stat
@@ -45,6 +46,7 @@ from lsmm.core.staging import (
     deploy_mod,
     get_mod_staging_dir,
     is_staged,
+    scan_staged,
     staged_files,
     undeploy_mod,
 )
@@ -109,6 +111,64 @@ def _launch_option_from_vdf(content: str, app_id: str) -> str:
             if match:
                 return match.group(1).replace(r'\"', '"').replace(r'\\', '\\')
     return ""
+
+
+class _ClaimsIndex:
+    """Claims on game files by installed mods (see RED4Engine._claims_index).
+
+    ``claims`` maps a game file to the staged mods that ship it,
+    ``active_claims`` to those whose deployment is in place right now, and
+    ``active_sources`` a deployed staging file to the game file it is
+    deployed to. ``unstaged`` holds the files of mods installed without
+    staging (RED4ext set up by LSMM), which are matched at query time.
+    """
+
+    def __init__(self):
+        self.claims: dict[str, set[str]] = {}
+        self.active_claims: dict[str, set[str]] = {}
+        self.active_sources: dict[str, str] = {}
+        self.staged: dict[str, list[tuple[str, str]]] = {}
+        self.unstaged: list[tuple[str, str]] = []
+
+    def claims_without(self, mod_name: str):
+        """Lookup functions for the claims of every mod except ``mod_name``."""
+        claims: dict[str, set[str]] = {}
+        active: dict[str, set[str]] = {}
+        for owner, filename_key in self.unstaged:
+            if owner == mod_name:
+                continue
+            key = self.active_sources.get(filename_key, filename_key)
+            claims.setdefault(key, set()).add(owner)
+            if key == filename_key:
+                active.setdefault(key, set()).add(owner)
+        own = {mod_name}
+
+        def foreign(key: str) -> set[str]:
+            return (self.claims.get(key, set()) - own) | claims.get(key, set())
+
+        def active_foreign(key: str) -> set[str]:
+            return (self.active_claims.get(key, set()) - own) | active.get(key, set())
+
+        return foreign, active_foreign
+
+    def is_active(self, mod_name: str) -> bool:
+        """True when every staged file of ``mod_name`` is deployed (_is_mod_active)."""
+        records = self.staged.get(mod_name)
+        return bool(records) and all(
+            mod_name in self.active_claims.get(key, ()) for key, _ in records
+        )
+
+    def mark_deployed(self, mod_name: str) -> None:
+        for key, source in self.staged.get(mod_name, ()):
+            self.active_claims.setdefault(key, set()).add(mod_name)
+            self.active_sources[source] = key
+
+    def mark_undeployed(self, mod_name: str) -> None:
+        for key, source in self.staged.get(mod_name, ()):
+            owners = self.active_claims.get(key)
+            if owners:
+                owners.discard(mod_name)
+            self.active_sources.pop(source, None)
 
 
 class RED4Engine(BaseEngine):
@@ -478,30 +538,65 @@ class RED4Engine(BaseEngine):
         except ValueError:
             return path.resolve(strict=False).relative_to(self.game_root.resolve(strict=False))
 
-    def _safe_destination(self, relative: Path) -> Path:
-        """Return a lexical game destination only when symlinks cannot escape it."""
+    def _safe_destination(self, relative: Path, checked: dict | None = None) -> Path:
+        """Return a lexical game destination only when symlinks cannot escape it.
+
+        ``checked`` caches the verdict per parent folder while one batch of
+        files (a mod) is checked, so siblings don't repeat the walk.
+        """
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"Unsafe destination outside game root: {relative}")
-        root = self.game_root.resolve(strict=False)
         lexical = self.game_root / relative
-        current = self.game_root
-        for part in relative.parts[:-1]:
-            current = current / part
-            if current.is_symlink():
-                raise ValueError(f"Unsafe symlink in game destination: {current}")
-        resolved_parent = lexical.parent.resolve(strict=False)
-        if not resolved_parent.is_relative_to(root):
-            raise ValueError(f"Unsafe destination outside game root: {lexical}")
+        parent = relative.parent
+        if checked is not None and parent in checked:
+            error = checked[parent]
+            if error is not None:
+                raise ValueError(error)
+            return lexical
+        try:
+            root = self.game_root.resolve(strict=False)
+            current = self.game_root
+            for part in relative.parts[:-1]:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError(f"Unsafe symlink in game destination: {current}")
+            resolved_parent = lexical.parent.resolve(strict=False)
+            if not resolved_parent.is_relative_to(root):
+                raise ValueError(f"Unsafe destination outside game root: {lexical}")
+        except ValueError as error:
+            if checked is not None:
+                checked[parent] = str(error)
+            raise
+        if checked is not None:
+            checked[parent] = None
         return lexical
 
-    def _is_own_deployment(self, game_slug: str, mod_name: str, relative: Path) -> bool:
+    def _is_own_deployment(
+        self, game_slug: str, mod_name: str, relative: Path,
+        staging_dir: Path | None = None,
+    ) -> bool:
+        """True if the game file ``relative`` is this mod's deployed file.
+
+        ``staging_dir`` may pass the mod's already resolved staging folder,
+        which saves two resolve() calls per file for the usual symlink.
+        """
         destination = self.game_root / relative
-        expected = (get_mod_staging_dir(game_slug, mod_name) / relative).resolve(strict=False)
+        if staging_dir is None:
+            staging_dir = get_mod_staging_dir(game_slug, mod_name).resolve(strict=False)
         if destination.is_symlink():
+            try:
+                # deploy_mod links to the resolved staged file: when the link
+                # text is exactly that, both sides resolve to the same path.
+                if os.readlink(destination) == str(staging_dir / relative):
+                    return True
+            except OSError:
+                return False
+            expected = (staging_dir / relative).resolve(strict=False)
             try:
                 return destination.resolve(strict=False) == expected
             except OSError:
                 return False
+        expected = (staging_dir / relative).resolve(strict=False)
         if destination.is_file() and expected.is_file():
             import filecmp
             try:
@@ -554,56 +649,76 @@ class RED4Engine(BaseEngine):
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    def _deployment_conflicts(
-        self, staging_dir: Path, mod_name: str
-    ) -> list[tuple[str, str]]:
+    def _claims_index(self, manifest: dict | None = None) -> "_ClaimsIndex":
+        """Who claims which game file, built once from the manifest.
+
+        Walking every staged mod and checking every deployed file is the
+        expensive part of a conflict check. A batch (enable all, load a
+        profile) builds this index once and keeps it current with
+        ``mark_deployed`` / ``mark_undeployed`` instead of rebuilding it for
+        each mod.
+        """
         game_slug = self.profile.get("slug", "cyberpunk_2077")
-        claims: dict[str, set[str]] = {}
-        active_claims: dict[str, set[str]] = {}
-        manifest = load_manifest(self.game_slug)
-        active_sources: dict[str, str] = {}
+        if manifest is None:
+            manifest = load_manifest(self.game_slug)
+        index = _ClaimsIndex()
+        game_root = str(self.game_root.absolute())
         for owner, entry in manifest.items():
             if entry.get("game") != game_slug or not entry.get("staged"):
                 continue
-            for relative in staged_files(game_slug, owner):
-                self._validate_manifest_owner(owner)
-                source_root = get_mod_staging_dir(game_slug, owner)
-                source = self._require_contained(
-                    source_root, source_root / relative, "staged owner source"
-                )
-                key = str((self.game_root / relative).absolute())
-                is_active = self._is_own_deployment(game_slug, owner, relative)
-                if is_active:
-                    active_sources[str(source.absolute())] = key
-                if owner != mod_name:
-                    claims.setdefault(key, set()).add(owner)
-                    if is_active:
-                        active_claims.setdefault(key, set()).add(owner)
-        for owner, entry in manifest.items():
-            if (
-                owner == mod_name or entry.get("game") != game_slug
-                or entry.get("staged")
-            ):
+            files, has_links = scan_staged(game_slug, owner)
+            if not files:
                 continue
-            for filename in entry.get("files", []):
+            self._validate_manifest_owner(owner)
+            source_root = get_mod_staging_dir(game_slug, owner)
+            source_base = str(source_root.absolute())
+            resolved_root = source_root.resolve(strict=False)
+            records = []
+            for relative in files:
+                if has_links:
+                    # Only a symlink inside the staged tree can lead out of it.
+                    self._require_contained(
+                        source_root, source_root / relative, "staged owner source"
+                    )
+                key = os.path.join(game_root, str(relative))
+                records.append((key, os.path.join(source_base, str(relative))))
+                index.claims.setdefault(key, set()).add(owner)
+            index.staged[owner] = records
+            for relative, (key, source) in zip(files, records):
+                if self._is_own_deployment(game_slug, owner, relative, resolved_root):
+                    index.active_claims.setdefault(key, set()).add(owner)
+                    index.active_sources[source] = key
+        for owner, entry in manifest.items():
+            if entry.get("game") != game_slug or entry.get("staged"):
+                continue
+            filenames = entry.get("files", [])
+            if filenames:
                 self._validate_manifest_owner(owner)
-                filename_key = str(Path(filename).absolute())
-                key = active_sources.get(filename_key, filename_key)
-                claims.setdefault(key, set()).add(owner)
-                if key == str(Path(filename).absolute()):
-                    active_claims.setdefault(key, set()).add(owner)
+            for filename in filenames:
+                index.unstaged.append((owner, str(Path(filename).absolute())))
+        return index
+
+    def _deployment_conflicts(
+        self, staging_dir: Path, mod_name: str, index: "_ClaimsIndex | None" = None,
+    ) -> list[tuple[str, str]]:
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        if index is None:
+            index = self._claims_index()
+        claims, active_claims = index.claims_without(mod_name)
+        own_staging = get_mod_staging_dir(game_slug, mod_name).resolve(strict=False)
+        checked: dict = {}
         conflicts = []
         for source in staging_dir.rglob("*"):
             if not source.is_file():
                 continue
             relative = source.relative_to(staging_dir)
-            destination = self._safe_destination(relative)
+            destination = self._safe_destination(relative, checked)
             key = str(destination.absolute())
-            foreign = claims.get(key, set())
-            active_foreign = active_claims.get(key, set())
+            foreign = claims(key)
+            active_foreign = active_claims(key)
             occupied = destination.exists() or destination.is_symlink()
             own_active = occupied and self._is_own_deployment(
-                game_slug, mod_name, relative
+                game_slug, mod_name, relative, own_staging
             )
             if own_active and foreign:
                 owner = (
@@ -732,8 +847,11 @@ class RED4Engine(BaseEngine):
 
     def _is_mod_active(self, game_slug: str, mod_name: str) -> bool:
         files = staged_files(game_slug, mod_name)
-        return bool(files) and all(
-            self._is_own_deployment(game_slug, mod_name, relative)
+        if not files:
+            return False
+        staging_dir = get_mod_staging_dir(game_slug, mod_name).resolve(strict=False)
+        return all(
+            self._is_own_deployment(game_slug, mod_name, relative, staging_dir)
             for relative in files
         )
 
@@ -1043,36 +1161,61 @@ class RED4Engine(BaseEngine):
         If the single REDmod compile fails, the REDmods changed in this batch
         are put back as they were and reported as failed.
         """
+        return self._set_states([(name, active) for name in mod_names], on_progress)
+
+    def apply_mod_states(self, states: dict[str, bool], on_progress=None) -> dict[str, Exception]:
+        """Bring many mods to the given state in one pass (loading a profile).
+
+        Disables come first so the files they free can be taken by the mods
+        enabled after them; REDmods are compiled once at the end.
+        """
+        ordered = sorted(states.items(), key=lambda item: item[1])
+        return self._set_states(ordered, on_progress)
+
+    def _set_states(self, items: list[tuple[str, bool]], on_progress=None) -> dict[str, Exception]:
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         manifest = load_manifest(self.game_slug)
+        # Built on the first enable only: disabling needs no conflict check.
+        claims: _ClaimsIndex | None = None
         failures: dict[str, Exception] = {}
         changed_redmods: list[tuple[str, bool]] = []
-        for index, name in enumerate(mod_names, 1):
-            if on_progress and index > 1:
-                on_progress(index - 1, len(mod_names))
+        total = len(items)
+        for done, (name, active) in enumerate(items):
+            if on_progress and done:
+                on_progress(done, total)
             entry = manifest.get(name)
             try:
                 if self._is_framework_copy(name, game_slug):
                     raise ValueError(f"{name} is the mod framework and stays as it is")
                 if not entry or not is_staged(game_slug, name):
                     raise ValueError(f"Mod not installed: {name}")
-                was_active = self._is_mod_active(game_slug, name)
+                if active and claims is None:
+                    claims = self._claims_index(manifest)
+                if claims is not None:
+                    was_active = claims.is_active(name)
+                else:
+                    was_active = self._is_mod_active(game_slug, name)
                 if active:
+                    if was_active:
+                        continue
                     conflicts = self._deployment_conflicts(
-                        get_mod_staging_dir(game_slug, name), name
+                        get_mod_staging_dir(game_slug, name), name, claims
                     )
                     if conflicts:
                         raise ConflictError(conflicts)
                     deploy_mod(game_slug, name, self.game_root)
+                    claims.mark_deployed(name)
                 else:
                     undeploy_mod(game_slug, name, self.game_root)
+                    if claims is not None:
+                        claims.mark_undeployed(name)
             except Exception as error:  # noqa: BLE001 - reported per mod
                 failures[name] = error
                 continue
             if entry.get("redmod") and was_active != active:
                 changed_redmods.append((name, was_active))
-        if on_progress and mod_names:
-            on_progress(len(mod_names), len(mod_names))
+        if on_progress and items:
+            on_progress(total, total)
         if changed_redmods:
             try:
                 self.compile_redmods()
