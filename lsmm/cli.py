@@ -188,11 +188,29 @@ def _build_parser() -> argparse.ArgumentParser:
     # games
     sub.add_parser("games", help="List available game profiles")
 
+    # qa-report
+    p = sub.add_parser("qa-report", help="Write a release QA report (no changes are made)")
+    p.add_argument("--output", "-o", metavar="FILE", help="Write to FILE instead of printing")
+    p.add_argument("--format", choices=("md", "json"), default=None,
+                   help="Report format (default: from FILE extension, else md)")
+
     # self-update
     p = sub.add_parser("self-update", help="Update LSMM itself (git checkout: git pull + dependencies)")
     p.add_argument("--check", action="store_true", help="Only check, do not update")
 
     return parser
+
+
+def cmd_qa_report(args) -> int:
+    from lsmm.core import qa_report
+    output = Path(args.output) if args.output else None
+    fmt = args.format or ("json" if output and output.suffix.lower() == ".json" else "md")
+    text = qa_report.write_report(output, fmt)
+    if output is None:
+        print(text)
+    else:
+        print(f"QA report written to {output}")
+    return 0
 
 
 def cmd_self_update(args) -> int:
@@ -232,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "self-update":
             return cmd_self_update(args)
+        if args.command == "qa-report":
+            return cmd_qa_report(args)
         engine = _load_engine(args.game)
         COMMANDS[args.command](engine, args)
     except KeyboardInterrupt:

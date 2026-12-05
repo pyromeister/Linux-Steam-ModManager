@@ -168,3 +168,21 @@ For bugs and behavior changes, use test-first development:
 
 This keeps the test suite useful instead of just documenting the current
 implementation.
+
+## Release QA report
+
+Before working through the manual checklists (#54 desktop, #55/#56 Steam
+Deck), collect the system facts automatically:
+
+```bash
+lsmm qa-report -o qa-report.md      # or: python3 modlauncher.py qa-report
+lsmm qa-report -o qa-report.json    # machine-readable
+```
+
+The report lists LSMM/Python/OS versions, desktop session, Steam Deck model,
+GTK/libadwaita versions and monitor sizes, Steam libraries (microSD marked),
+every supported game with install state, path warnings, framework state and
+number of tracked mods, helper tools (unrar, protontricks, LOOT, ...) and
+whether the LSMM data paths are writable. It installs or changes nothing.
+The Nexus API key appears only as "set"/"not set"; home paths are shown as `~`.
+Attach it to the QA issue, then do the hands-on checks.
