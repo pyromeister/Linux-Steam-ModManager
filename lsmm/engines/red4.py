@@ -5,6 +5,7 @@ redscript, CET and REDmod), so this engine normalizes archives into one
 canonical staged tree and deploys that tree at the game root.
 """
 
+import copy
 import json
 import logging
 import re
@@ -40,7 +41,6 @@ from lsmm.core.staging import (
     deploy_mod,
     get_mod_staging_dir,
     is_staged,
-    remove_staged_mod,
     staged_files,
     undeploy_mod,
 )
@@ -482,31 +482,121 @@ class RED4Engine(BaseEngine):
                 return False
         return False
 
+    @staticmethod
+    def _require_contained(base: Path, path: Path, label: str) -> Path:
+        """Reject paths whose lexical or resolved location escapes ``base``."""
+        base_absolute = base.absolute()
+        path_absolute = path.absolute()
+        if not path_absolute.is_relative_to(base_absolute):
+            raise ValueError(f"Unsafe {label} outside {base}: {path}")
+        base_resolved = base.resolve(strict=False)
+        if not path.resolve(strict=False).is_relative_to(base_resolved):
+            raise ValueError(f"Unsafe {label} through symlink outside {base}: {path}")
+        return path
+
+    def _validate_manifest_owner(self, owner: str) -> None:
+        if owner == self.framework_name:
+            return
+        try:
+            self._validate_mod_name(owner)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"Invalid manifest owner name: {owner!r}") from error
+
+    def _validated_backup(self, backup_name: str) -> Path:
+        backup = Path(backup_name)
+        self._require_contained(installer_core.BACKUPS_DIR, backup, "backup path")
+        if not backup.is_file():
+            raise RuntimeError(f"Missing backup: {backup}")
+        return backup
+
+    @staticmethod
+    def _atomic_restore_backup(backup: Path, destination: Path) -> None:
+        """Copy a backup beside its destination, then atomically publish it."""
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix=f".{destination.name}.restore-",
+                dir=destination.parent,
+                delete=False,
+            ) as temporary_file:
+                temporary = Path(temporary_file.name)
+            shutil.copy2(backup, temporary)
+            temporary.replace(destination)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
     def _deployment_conflicts(
         self, staging_dir: Path, mod_name: str
     ) -> list[tuple[str, str]]:
         game_slug = self.profile.get("slug", "cyberpunk_2077")
-        owners = {}
-        for owner, entry in load_manifest().items():
-            if owner == mod_name or entry.get("game") != game_slug:
+        claims: dict[str, set[str]] = {}
+        active_claims: dict[str, set[str]] = {}
+        manifest = load_manifest()
+        active_sources: dict[str, str] = {}
+        for owner, entry in manifest.items():
+            if entry.get("game") != game_slug or not entry.get("staged"):
                 continue
-            if entry.get("staged"):
-                for relative in staged_files(game_slug, owner):
-                    owners[str((self.game_root / relative).absolute())] = owner
-            else:
-                for filename in entry.get("files", []):
-                    owners[str(Path(filename).absolute())] = owner
+            for relative in staged_files(game_slug, owner):
+                self._validate_manifest_owner(owner)
+                source_root = get_mod_staging_dir(game_slug, owner)
+                source = self._require_contained(
+                    source_root, source_root / relative, "staged owner source"
+                )
+                key = str((self.game_root / relative).absolute())
+                is_active = self._is_own_deployment(game_slug, owner, relative)
+                if is_active:
+                    active_sources[str(source.absolute())] = key
+                if owner != mod_name:
+                    claims.setdefault(key, set()).add(owner)
+                    if is_active:
+                        active_claims.setdefault(key, set()).add(owner)
+        for owner, entry in manifest.items():
+            if (
+                owner == mod_name or entry.get("game") != game_slug
+                or entry.get("staged")
+            ):
+                continue
+            for filename in entry.get("files", []):
+                self._validate_manifest_owner(owner)
+                filename_key = str(Path(filename).absolute())
+                key = active_sources.get(filename_key, filename_key)
+                claims.setdefault(key, set()).add(owner)
+                if key == str(Path(filename).absolute()):
+                    active_claims.setdefault(key, set()).add(owner)
         conflicts = []
         for source in staging_dir.rglob("*"):
             if not source.is_file():
                 continue
             relative = source.relative_to(staging_dir)
             destination = self._safe_destination(relative)
-            if not (destination.exists() or destination.is_symlink()):
+            key = str(destination.absolute())
+            foreign = claims.get(key, set())
+            active_foreign = active_claims.get(key, set())
+            occupied = destination.exists() or destination.is_symlink()
+            own_active = occupied and self._is_own_deployment(
+                game_slug, mod_name, relative
+            )
+            if own_active and foreign:
+                owner = (
+                    "<ambiguous: own deployment also claimed by "
+                    f"{', '.join(sorted(foreign))}>"
+                )
+            elif occupied and active_foreign:
+                if len(foreign) > 1:
+                    owner = f"<ambiguous: multiple owners {', '.join(sorted(foreign))}>"
+                else:
+                    owner = next(iter(active_foreign))
+            elif occupied:
+                if own_active and not foreign:
+                    continue
+                owner = "<unmanaged>"
+            elif len(foreign) > 1:
+                owner = f"<ambiguous: multiple owners {', '.join(sorted(foreign))}>"
+            elif foreign:
+                owner = next(iter(foreign))
+            else:
                 continue
-            if self._is_own_deployment(game_slug, mod_name, relative):
-                continue
-            owner = owners.get(str(destination.absolute()), "<unmanaged>")
             conflicts.append((str(relative), owner))
         return conflicts
 
@@ -574,7 +664,7 @@ class RED4Engine(BaseEngine):
         staging: bool = False,
     ) -> None:
         """Normalize and transactionally stage a RED4 mod's canonical tree."""
-        del fomod_files, staging, force  # RED4 always stages its mixed root-relative tree.
+        del fomod_files, staging  # RED4 always stages its mixed root-relative tree.
         name = self._validate_mod_name(
             archive_path.stem if mod_name is None else mod_name
         )
@@ -592,17 +682,105 @@ class RED4Engine(BaseEngine):
         old_moved = False
         swapped = False
         redmod = False
+        transaction_dir = None
+        quarantined_destinations = []
+        quarantined_sources = []
+        winner_backups = dict(old_entry.get("backups", {}))
+        retired_backups = []
+        restored_dropped = []
+        transaction_finished = False
         try:
             with temp_extract_dir() as extracted:
                 extract(archive_path, extracted)
                 redmod = self._route_archive(extracted, candidate, name)
+            candidate_keys = {
+                str((self.game_root / source.relative_to(candidate)).absolute())
+                for source in candidate.rglob("*") if source.is_file()
+            }
+            for destination_key in list(winner_backups):
+                backup = self._validated_backup(winner_backups[destination_key])
+                destination = Path(destination_key)
+                try:
+                    relative = destination.absolute().relative_to(self.game_root.absolute())
+                except ValueError as error:
+                    raise ValueError(
+                        f"Unsafe backup destination outside game root: {destination}"
+                    ) from error
+                self._safe_destination(relative)
+                if str(destination.absolute()) in candidate_keys:
+                    continue
+                if (destination.exists() or destination.is_symlink()) and not (
+                    old_active and self._is_own_deployment(game_slug, name, relative)
+                ):
+                    raise ConflictError([(str(relative), "<unmanaged occupied backup destination>")])
+                retired_backups.append((destination, backup))
+                winner_backups.pop(destination_key)
             conflicts = self._deployment_conflicts(candidate, name)
-            if conflicts:
+            if conflicts and (
+                not force or any(owner.startswith("<") for _, owner in conflicts)
+            ):
                 raise ConflictError(conflicts)
             archive_cache = cache_archive(archive_path, game_slug)
 
+            # Quarantine both sides of each ownership transfer. Moving the old
+            # destination preserves symlinks byte-for-byte for rollback. Moving
+            # staged sources prevents a later old-owner uninstall from deleting
+            # an identical copy-fallback deployment belonging to the winner.
+            if conflicts:
+                transaction_dir = Path(tempfile.mkdtemp(
+                    prefix=f".{name}.takeover-", dir=staging_root
+                ))
+                updated_manifest = copy.deepcopy(old_manifest)
+                for relative_name, owner in conflicts:
+                    relative = Path(relative_name)
+                    destination = self._safe_destination(relative)
+                    destination_key = str(destination.absolute())
+                    owner_entry = updated_manifest[owner]
+                    backup_name = owner_entry.get("backups", {}).get(destination_key)
+                    if backup_name:
+                        self._validated_backup(backup_name)
+                    saved_destination = transaction_dir / "destinations" / relative
+                    self._require_contained(
+                        transaction_dir, saved_destination, "quarantine destination"
+                    )
+                    if destination.exists() or destination.is_symlink():
+                        saved_destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.rename(saved_destination)
+                        quarantined_destinations.append((destination, saved_destination))
+
+                    owner_source = get_mod_staging_dir(game_slug, owner) / relative
+                    owner_entry["files"] = [
+                        filename for filename in owner_entry.get("files", [])
+                        if str(Path(filename).absolute()) not in {
+                            destination_key, str(owner_source.absolute())
+                        }
+                    ]
+                    backup_name = owner_entry.get("backups", {}).pop(
+                        destination_key, None
+                    )
+                    if backup_name:
+                        winner_backups[destination_key] = backup_name
+                    if owner_entry.get("staged"):
+                        self._require_contained(
+                            get_mod_staging_dir(game_slug, owner), owner_source,
+                            "staged owner source",
+                        )
+                        if owner_source.is_file():
+                            saved_source = transaction_dir / "sources" / owner / relative
+                            self._require_contained(
+                                transaction_dir, saved_source, "quarantine source"
+                            )
+                            saved_source.parent.mkdir(parents=True, exist_ok=True)
+                            owner_source.rename(saved_source)
+                            quarantined_sources.append((owner_source, saved_source))
+                save_manifest(updated_manifest)
+
             if staging_dir.exists():
                 undeploy_mod(game_slug, name, self.game_root)
+                for destination, backup in retired_backups:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    restored_dropped.append(destination)
+                    self._atomic_restore_backup(backup, destination)
                 backup_dir = Path(tempfile.mkdtemp(
                     prefix=f".{name}.old-", dir=staging_dir.parent
                 ))
@@ -615,8 +793,8 @@ class RED4Engine(BaseEngine):
             installed = deploy_mod(game_slug, name, self.game_root)
             record_install(
                 name, archive_path, installed, game_slug=game_slug,
-                archive_cache=archive_cache, nexus_meta=nexus_meta,
-                staged=True, staging_path=staging_dir,
+                archive_cache=archive_cache, backups=winner_backups,
+                nexus_meta=nexus_meta, staged=True, staging_path=staging_dir,
             )
             if redmod:
                 manifest = load_manifest()
@@ -624,27 +802,67 @@ class RED4Engine(BaseEngine):
                 save_manifest(manifest)
             if redmod or old_entry.get("redmod"):
                 self.compile_redmods()
+            transaction_finished = True
         except Exception as error:
+            rollback_errors = []
+
+            def rollback_step(action):
+                try:
+                    action()
+                except Exception as rollback_error:  # retain every recovery artifact
+                    rollback_errors.append(rollback_error)
+
+            for destination in reversed(restored_dropped):
+                rollback_step(lambda destination=destination: destination.unlink(missing_ok=True))
             if swapped:
-                undeploy_mod(game_slug, name, self.game_root)
-                shutil.rmtree(staging_dir, ignore_errors=True)
+                rollback_step(lambda: undeploy_mod(game_slug, name, self.game_root))
+                rollback_step(lambda: shutil.rmtree(staging_dir))
                 if backup_dir and backup_dir.exists():
-                    backup_dir.rename(staging_dir)
+                    rollback_step(lambda: backup_dir.rename(staging_dir))
                     if old_active:
-                        deploy_mod(game_slug, name, self.game_root)
-                save_manifest(old_manifest)
+                        rollback_step(lambda: deploy_mod(game_slug, name, self.game_root))
             elif not swapped:
                 if old_moved and backup_dir and backup_dir.exists():
-                    backup_dir.rename(staging_dir)
+                    rollback_step(lambda: backup_dir.rename(staging_dir))
                 if old_active and staging_dir.exists():
-                    deploy_mod(game_slug, name, self.game_root)
+                    rollback_step(lambda: deploy_mod(game_slug, name, self.game_root))
+            if transaction_dir:
+                for source, saved_source in reversed(quarantined_sources):
+                    rollback_step(lambda source=source, saved_source=saved_source: (
+                        source.parent.mkdir(parents=True, exist_ok=True),
+                        saved_source.rename(source),
+                    ))
+                for destination, saved_destination in reversed(quarantined_destinations):
+                    def restore_destination(
+                        destination=destination, saved_destination=saved_destination,
+                    ):
+                        if destination.exists() or destination.is_symlink():
+                            destination.unlink()
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        saved_destination.rename(destination)
+                    rollback_step(restore_destination)
+            rollback_step(lambda: save_manifest(old_manifest))
             if swapped and (redmod or old_entry.get("redmod")):
-                self._recompile_after_rollback(error)
+                rollback_step(self.compile_redmods)
+            if rollback_errors:
+                recovery = transaction_dir or backup_dir or staging_dir
+                detail = "; ".join(str(item) for item in rollback_errors)
+                raise RuntimeError(
+                    f"{error}; rollback failed: {detail}; recovery data retained at {recovery}"
+                ) from error
+            transaction_finished = True
             raise
         finally:
             shutil.rmtree(candidate, ignore_errors=True)
+            if transaction_dir and transaction_finished:
+                shutil.rmtree(transaction_dir, ignore_errors=True)
         if backup_dir:
             shutil.rmtree(backup_dir, ignore_errors=True)
+        for _, backup in retired_backups:
+            try:
+                backup.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove retired mod backup: %s", backup)
         logger.info("✓ Installed: %s", name)
 
     def list_mods(self) -> list[dict]:
@@ -704,17 +922,96 @@ class RED4Engine(BaseEngine):
             return
         game_slug = self.profile.get("slug", "cyberpunk_2077")
         if is_staged(game_slug, mod_name):
+            self._validate_manifest_owner(mod_name)
             was_active = self._is_mod_active(game_slug, mod_name)
-            undeploy_mod(game_slug, mod_name, self.game_root)
-            if entry.get("redmod"):
+            staging_dir = get_mod_staging_dir(game_slug, mod_name)
+            staged_backups = []
+            for filename, backup_name in entry.get("backups", {}).items():
+                destination = Path(filename)
                 try:
+                    relative = destination.absolute().relative_to(
+                        self.game_root.absolute()
+                    )
+                except ValueError as error:
+                    raise ValueError(
+                        f"Unsafe restore destination outside game root: {destination}"
+                    ) from error
+                self._safe_destination(relative)
+                backup = self._validated_backup(backup_name)
+                if (destination.exists() or destination.is_symlink()) and not (
+                    was_active and self._is_own_deployment(game_slug, mod_name, relative)
+                ):
+                    raise ConflictError([
+                        (str(relative), "<unmanaged occupied backup destination>")
+                    ])
+                staged_backups.append((destination, backup))
+
+            transaction_dir = Path(tempfile.mkdtemp(
+                prefix=f".{mod_name}.uninstall-", dir=staging_dir.parent
+            ))
+            saved_staging = transaction_dir / "staging"
+            self._require_contained(
+                transaction_dir, saved_staging, "uninstall quarantine"
+            )
+            restored = []
+            staging_moved = False
+            rollback_complete = False
+            try:
+                undeploy_mod(game_slug, mod_name, self.game_root)
+                if entry.get("redmod"):
                     self.compile_redmods()
-                except Exception as error:
-                    if was_active:
+                staging_dir.rename(saved_staging)
+                staging_moved = True
+                for destination, backup in staged_backups:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    restored.append(destination)
+                    self._atomic_restore_backup(backup, destination)
+                remove_from_manifest(mod_name)
+            except Exception as error:
+                rollback_errors = []
+                for destination in reversed(restored):
+                    try:
+                        destination.unlink(missing_ok=True)
+                    except Exception as rollback_error:
+                        rollback_errors.append(rollback_error)
+                if staging_moved and saved_staging.exists():
+                    try:
+                        saved_staging.rename(staging_dir)
+                    except Exception as rollback_error:
+                        rollback_errors.append(rollback_error)
+                if was_active and staging_dir.exists():
+                    try:
                         deploy_mod(game_slug, mod_name, self.game_root)
-                    self._recompile_after_rollback(error)
-                    raise
-            remove_staged_mod(game_slug, mod_name)
+                    except Exception as rollback_error:
+                        rollback_errors.append(rollback_error)
+                try:
+                    save_manifest({**load_manifest(), mod_name: entry})
+                except Exception as rollback_error:
+                    rollback_errors.append(rollback_error)
+                if entry.get("redmod"):
+                    try:
+                        self.compile_redmods()
+                    except Exception as rollback_error:
+                        rollback_errors.append(rollback_error)
+                if rollback_errors:
+                    detail = "; ".join(str(item) for item in rollback_errors)
+                    raise RuntimeError(
+                        f"{error}; rollback failed: {detail}; recovery data retained at "
+                        f"{transaction_dir}"
+                    ) from error
+                rollback_complete = True
+                raise
+            else:
+                rollback_complete = True
+            finally:
+                if rollback_complete:
+                    shutil.rmtree(transaction_dir, ignore_errors=True)
+            for _, backup in staged_backups:
+                try:
+                    backup.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove retired mod backup: %s", backup)
+            return
         else:
             backups = entry.get("backups", {})
             for filename in entry.get("files", []):
