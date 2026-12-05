@@ -22,6 +22,16 @@ class BaseEngine(ABC):
         """The game's slug: the key of this game's mods in the manifest (#79)."""
         return (self.profile or {}).get("slug")
 
+    def framework_check_path(self) -> Path | None:
+        """File or folder the Mod Engine page checks to show the framework is present.
+
+        Defaults to the profile's ``executable`` or the framework's name, relative
+        to the game root. Engines override this when the name on disk differs.
+        """
+        root = getattr(self, "game_root", None)
+        name = self.framework_config.get("executable") or getattr(self, "framework_name", None)
+        return Path(root) / name if root and name else None
+
     @property
     def framework_config(self) -> dict:
         """Return the framework-specific profile config dict (e.g. bepinex/smapi block)."""

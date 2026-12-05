@@ -142,11 +142,19 @@ class RED4Engine(BaseEngine):
             warnings.append("RED4ext is not installed")
         return warnings
 
-    def is_framework_installed(self) -> bool:
-        cores = (
+    def _core_dll_candidates(self) -> tuple[Path, ...]:
+        return (
             self.game_root / "red4ext/RED4ext.dll",
             self.game_root / "red4ext/red4ext.dll",
         )
+
+    def framework_check_path(self) -> Path:
+        """RED4ext lives in the lowercase ``red4ext`` folder; show its core DLL."""
+        candidates = self._core_dll_candidates()
+        return next((path for path in candidates if path.is_file()), candidates[0])
+
+    def is_framework_installed(self) -> bool:
+        cores = self._core_dll_candidates()
         proxies = (
             self.game_root / "bin/x64/version.dll",
             self.game_root / "bin/x64/winmm.dll",

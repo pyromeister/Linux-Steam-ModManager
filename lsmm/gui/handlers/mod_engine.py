@@ -271,8 +271,7 @@ def refresh_mod_engine_tab(win):
                 set_version_label(win._se_version_val, f"✓ {ver_prefix} — checking…")
         else:
             set_version_label(win._se_version_val, f"✓ {ver_prefix}" if installed else "Not installed")
-        exe_name = fw_cfg.get("executable", fw)
-        exe_path = (win.engine.game_root / exe_name) if exe_name else None
+        exe_path = framework_check_path(win.engine, fw_cfg, fw)
         win._se_loader_row.set_title("Executable")
         if exe_path:
             set_se_row(
@@ -581,3 +580,12 @@ def on_edit_paths(win, _btn):
     action_grp.add(save_row)
 
     dialog.present(win)
+
+
+def framework_check_path(engine, fw_cfg: dict, fw: str):
+    """Path shown in the "Executable" row of a framework engine."""
+    check = getattr(engine, "framework_check_path", None)
+    if callable(check):
+        return check()
+    exe_name = fw_cfg.get("executable", fw)
+    return (engine.game_root / exe_name) if exe_name else None
