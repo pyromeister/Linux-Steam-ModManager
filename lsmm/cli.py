@@ -193,18 +193,27 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     parser = _build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    if args.command == "games":
-        cmd_games(None, args)
-        return
-
-    engine = _load_engine(args.game)
-    COMMANDS[args.command](engine, args)
+    try:
+        if args.command == "games":
+            cmd_games(None, args)
+            return 0
+        engine = _load_engine(args.game)
+        COMMANDS[args.command](engine, args)
+    except KeyboardInterrupt:
+        print("Aborted.", file=sys.stderr)
+        return 130
+    except Exception as e:  # noqa: BLE001 - CLI boundary: show a message, not a traceback
+        logger.exception("Command %r failed", args.command)
+        print(f"Error: {e}", file=sys.stderr)
+        print(f"Details: {LOG_PATH}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
