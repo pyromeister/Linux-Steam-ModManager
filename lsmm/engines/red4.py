@@ -6,6 +6,7 @@ canonical staged tree and deploys that tree at the game root.
 """
 
 import copy
+import filecmp
 import json
 import logging
 import re
@@ -28,6 +29,7 @@ from lsmm.core.config import (
     get_steam_root,
 )
 from lsmm.core.installer import (
+    ArchiveVariantsError,
     ConflictError,
     cache_archive,
     extract,
@@ -37,6 +39,7 @@ from lsmm.core.installer import (
     safe_archive_member_path,
     save_manifest,
     temp_extract_dir,
+    VariantNotFoundError,
 )
 from lsmm.core.staging import (
     deploy_mod,
@@ -633,9 +636,39 @@ class RED4Engine(BaseEngine):
                 f"{original}; rollback recompilation failed: {rollback_error}"
             ) from original
 
-    def _route_archive(self, extracted: Path, staging_dir: Path, mod_name: str) -> bool:
+    @staticmethod
+    def _select_fomod_files(
+        extracted: Path, fomod_files: list[tuple[str, str]], selected: Path
+    ) -> None:
+        """Copy the files a FOMOD installer picked into ``selected``."""
+        extracted_root = extracted.resolve()
+        selected_root = selected.resolve()
+        for src_rel, dst_rel in fomod_files:
+            src = (extracted / src_rel).resolve()
+            if not src.is_relative_to(extracted_root):
+                raise ValueError(f"FOMOD path traversal blocked (src): {src_rel!r}")
+            dst = (selected / dst_rel).resolve()
+            if not dst.is_relative_to(selected_root) or dst == selected_root:
+                raise ValueError(f"FOMOD path traversal blocked (dst): {dst_rel!r}")
+            if not src.is_file():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    def _route_archive(
+        self, extracted: Path, staging_dir: Path, mod_name: str,
+        variant: str | None = None,
+    ) -> bool:
         source = self._unwrap(extracted)
-        files = [item for item in source.rglob("*") if item.is_file()]
+        if variant is not None:
+            chosen = source / variant
+            if (
+                Path(variant).name != variant or variant in {"", ".", ".."}
+                or not chosen.is_dir() or chosen.is_symlink()
+            ):
+                raise VariantNotFoundError(f"Variant not found in archive: {variant!r}")
+            source = self._unwrap(chosen)
+        files = sorted(item for item in source.rglob("*") if item.is_file())
         redmod = (source / "info.json").is_file() or any(
             item.name.lower() == "info.json"
             and item.relative_to(source).parts[0].lower() == "mods"
@@ -647,7 +680,9 @@ class RED4Engine(BaseEngine):
             and item.relative_to(source).parts[0].lower() not in _CANONICAL_ROOTS
             for item in files
         )
-        routed = set()
+        routed: dict[str, Path] = {}
+        collisions: dict[str, list[Path]] = {}
+        plan = []
         for src in files:
             relative = src.relative_to(source)
             first = relative.parts[0].lower()
@@ -664,13 +699,36 @@ class RED4Engine(BaseEngine):
             else:
                 destination = relative
             destination_key = str(destination).casefold()
-            if destination_key in routed:
-                raise ValueError(f"Archive routing collision at {destination}")
-            routed.add(destination_key)
+            first_src = routed.get(destination_key)
+            if first_src is not None:
+                # The same file shipped twice (e.g. in a loose and a
+                # structured copy) is harmless; anything else is a choice.
+                if not filecmp.cmp(first_src, src, shallow=False):
+                    collisions.setdefault(str(destination), [first_src]).append(src)
+                continue
+            routed[destination_key] = src
+            plan.append((src, destination))
+        if collisions:
+            raise self._variants_error(source, collisions)
+        for src, destination in plan:
             target = staging_dir / destination
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, target)
         return redmod
+
+    @staticmethod
+    def _variants_error(source: Path, collisions: dict[str, list[Path]]) -> ArchiveVariantsError:
+        """Explain colliding files; name the variant folders when there are any."""
+        folders = set()
+        clean = True
+        for sources in collisions.values():
+            tops = [src.relative_to(source).parts for src in sources]
+            heads = {parts[0] for parts in tops if len(parts) > 1}
+            if len(heads) != len(tops):
+                clean = False  # same folder, or a loose file in the root
+            folders.update(heads)
+        variants = sorted(folders, key=str.casefold) if clean else []
+        return ArchiveVariantsError(variants, sorted(collisions))
 
     def _is_mod_active(self, game_slug: str, mod_name: str) -> bool:
         files = staged_files(game_slug, mod_name)
@@ -687,9 +745,15 @@ class RED4Engine(BaseEngine):
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
         staging: bool = False,
+        variant: str | None = None,
     ) -> None:
-        """Normalize and transactionally stage a RED4 mod's canonical tree."""
-        del fomod_files, staging  # RED4 always stages its mixed root-relative tree.
+        """Normalize and transactionally stage a RED4 mod's canonical tree.
+
+        ``fomod_files`` limits the install to the files a FOMOD installer
+        picked; ``variant`` picks one folder of an archive that ships
+        alternatives (see ArchiveVariantsError).
+        """
+        del staging  # RED4 always stages its mixed root-relative tree.
         name = self._validate_mod_name(
             archive_path.stem if mod_name is None else mod_name
         )
@@ -717,7 +781,12 @@ class RED4Engine(BaseEngine):
         try:
             with temp_extract_dir() as extracted:
                 extract(archive_path, extracted)
-                redmod = self._route_archive(extracted, candidate, name)
+                if fomod_files is not None:
+                    with temp_extract_dir() as selected:
+                        self._select_fomod_files(extracted, fomod_files, selected)
+                        redmod = self._route_archive(selected, candidate, name, variant)
+                else:
+                    redmod = self._route_archive(extracted, candidate, name, variant)
             candidate_keys = {
                 str((self.game_root / source.relative_to(candidate)).absolute())
                 for source in candidate.rglob("*") if source.is_file()
@@ -821,9 +890,12 @@ class RED4Engine(BaseEngine):
                 archive_cache=archive_cache, backups=winner_backups,
                 nexus_meta=nexus_meta, staged=True, staging_path=staging_dir,
             )
-            if redmod:
+            if redmod or variant:
                 manifest = load_manifest(self.game_slug)
-                manifest[name]["redmod"] = True
+                if redmod:
+                    manifest[name]["redmod"] = True
+                if variant:
+                    manifest[name]["variant"] = variant  # reused on update
                 save_manifest(manifest, self.game_slug)
             if redmod or old_entry.get("redmod"):
                 self.compile_redmods()

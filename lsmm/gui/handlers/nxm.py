@@ -13,6 +13,7 @@ from collections import deque
 
 from lsmm.core.activity import ACTIVITY, ERROR, OK, WARNING
 from lsmm.core.config import ARCHIVES_DIR
+from lsmm.core.fomod import detect_fomod
 from lsmm.core.installer import ConflictError, ensure_archive_suffix
 from lsmm.core.nexus import (
     NexusRateLimitError, NxmExpiredError, nxm_error_message as _nxm_error_message,
@@ -200,13 +201,29 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
             for key in ("version", "size_kb", "uploaded_timestamp"):
                 if file_entry.get(key) is not None:
                     nexus_meta[key] = file_entry[key]
+        from lsmm.gui.handlers.install import InstallCancelled, ask_fomod, install_with_choices
+        kwargs = {"nexus_meta": nexus_meta}
+        fomod_config = detect_fomod(dest)
+        if fomod_config is not None:
+            fomod_files = ask_fomod(window, fomod_config)
+            if fomod_files is None:
+                ACTIVITY.add("Download", filename, WARNING, "FOMOD installer cancelled",
+                             game=window._game_slug)
+                finish()
+                return False
+            kwargs["fomod_files"] = fomod_files
         try:
-            window.engine.install(dest, nexus_meta=nexus_meta)
+            install_with_choices(window, window.engine, dest, kwargs)
+        except InstallCancelled:
+            ACTIVITY.add("Download", filename, WARNING, "Not installed: no version chosen",
+                         game=window._game_slug)
+            finish()
+            return False
         except ConflictError as ce:
             from lsmm.gui.handlers.install import ask_conflict
             confirmed = ask_conflict(window, ce.conflicts, filename)
             if confirmed:
-                window.engine.install(dest, force=True, nexus_meta=nexus_meta)
+                window.engine.install(dest, force=True, **kwargs)
             else:
                 ACTIVITY.add("Download", filename, WARNING,
                              f"Not installed: {len(ce.conflicts)} conflicting file(s)",
