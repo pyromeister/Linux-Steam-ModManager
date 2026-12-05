@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from lsmm.core import net
+from lsmm.core.limits import MAX_MOD_DOWNLOAD
 from lsmm.core.version import APP_NAME, APP_VERSION
 
 NXM_PATTERN = re.compile(r"^nxm://([^/]+)/mods/(\d+)/files/(\d+)", re.IGNORECASE)
@@ -278,9 +279,11 @@ def fetch_collection_graphql(slug: str, api_key: str) -> dict | None:
         return None
 
 
-def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | None = None) -> None:
+def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | None = None,
+                  max_bytes: int = MAX_MOD_DOWNLOAD) -> None:
     """
     Download URL to dest. Calls on_progress(downloaded_bytes, total_bytes) if given.
+    Raises LimitExceededError (and removes the partial file) above max_bytes.
     """
     parsed = urllib.parse.urlsplit(url)
     safe_url = urllib.parse.urlunsplit(
@@ -288,21 +291,16 @@ def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | No
     )
     req = urllib.request.Request(safe_url, headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"})
     hasher = hashlib.md5() if expected_md5 else None
-    with net.urlopen(req, timeout=net.DEFAULT_TIMEOUT) as resp:
-        total = int(resp.headers.get("Content-Length", 0))
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        downloaded = 0
-        with dest.open("wb") as f:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                f.write(chunk)
-                if hasher:
-                    hasher.update(chunk)
-                downloaded += len(chunk)
-                if on_progress:
-                    on_progress(downloaded, total)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with net.urlopen(req, timeout=net.DEFAULT_TIMEOUT) as resp, dest.open("wb") as f:
+            net.stream_to_file(
+                resp, f, max_bytes=max_bytes, on_progress=on_progress,
+                on_chunk=hasher.update if hasher else None,
+            )
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
     if expected_md5 and hasher:
         actual = hasher.hexdigest()
         if actual.lower() != expected_md5.lower():

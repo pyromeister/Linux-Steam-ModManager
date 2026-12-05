@@ -16,6 +16,7 @@ from pathlib import Path
 
 import py7zr
 
+from lsmm.core import limits
 from lsmm.core.config import normalize_dir_name, ARCHIVES_DIR, BACKUPS_DIR, MANIFEST_PATH
 
 logger = logging.getLogger(__name__)
@@ -60,37 +61,131 @@ def safe_archive_member_path(dest: Path, member_name: str) -> Path:
     return target
 
 
+def check_extraction_budget(dest: Path, member_count: int, total_size: int) -> None:
+    """Refuse archives with too many members, too much data, or not enough disk space."""
+    if member_count > limits.MAX_ARCHIVE_MEMBERS:
+        raise limits.LimitExceededError(
+            f"Archive contains too many files ({member_count}; "
+            f"limit {limits.MAX_ARCHIVE_MEMBERS})"
+        )
+    if total_size > limits.MAX_EXTRACTED_TOTAL:
+        raise limits.LimitExceededError(
+            f"Archive would extract to {limits.format_size(total_size)} "
+            f"(limit {limits.format_size(limits.MAX_EXTRACTED_TOTAL)})"
+        )
+    probe = dest
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    free = shutil.disk_usage(probe).free
+    if total_size + limits.DISK_SPACE_RESERVE > free:
+        raise limits.LimitExceededError(
+            f"Not enough disk space to extract: needs {limits.format_size(total_size)}, "
+            f"{limits.format_size(free)} free"
+        )
+
+
+def _check_extracted_tree(dest: Path) -> None:
+    """Measure what was actually written (for formats whose headers we can't trust)."""
+    count = 0
+    total = 0
+    for path in dest.rglob("*"):
+        count += 1
+        if path.is_file() and not path.is_symlink():
+            total += path.stat().st_size
+        if count > limits.MAX_ARCHIVE_MEMBERS or total > limits.MAX_EXTRACTED_TOTAL:
+            break
+    if count > limits.MAX_ARCHIVE_MEMBERS:
+        raise limits.LimitExceededError(
+            f"Archive contains too many files (limit {limits.MAX_ARCHIVE_MEMBERS})"
+        )
+    if total > limits.MAX_EXTRACTED_TOTAL:
+        raise limits.LimitExceededError(
+            f"Archive extracted to more than {limits.format_size(limits.MAX_EXTRACTED_TOTAL)}"
+        )
+
+
 def safe_extract_zip(z: zipfile.ZipFile, dest: Path) -> None:
     """Extract zip members only if they resolve inside dest (blocks path traversal)."""
     # Validate the whole archive first so a malicious later member cannot leave
     # earlier files partially extracted before the error is raised.
-    for member in z.infolist():
+    members = z.infolist()
+    for member in members:
         safe_archive_member_path(dest, member.filename)
-    for member in z.infolist():
+    # zipfile never writes more than a member's declared file_size, so the
+    # header sizes are a reliable budget.
+    check_extraction_budget(dest, len(members), sum(m.file_size for m in members))
+    for member in members:
         z.extract(member, dest)
 
 
+def _extract_7z(archive_path: Path, dest: Path) -> None:
+    with py7zr.SevenZipFile(archive_path, mode='r') as z:
+        entries = z.list()
+        for entry in entries:
+            safe_archive_member_path(dest, entry.filename)
+        total = sum(entry.uncompressed or 0 for entry in entries if not entry.is_directory)
+        check_extraction_budget(dest, len(entries), total)
+        z.extractall(path=dest)
+
+
+def _merge_move(src: Path, dst: Path) -> None:
+    """Move src into dst, merging directories that already exist."""
+    if src.is_dir() and not src.is_symlink() and dst.is_dir():
+        for child in src.iterdir():
+            _merge_move(child, dst / child.name)
+        src.rmdir()
+    else:
+        if dst.exists() or dst.is_symlink():
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink()
+        shutil.move(str(src), str(dst))
+
+
+def _extract_rar(archive_path: Path, dest: Path) -> None:
+    # unrar has no reliable machine-readable listing, so extract into a
+    # private staging folder, measure what was written, and only then move it
+    # into dest. An oversized archive leaves nothing behind.
+    dest.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".lsmm-rar-", dir=dest))
+    try:
+        try:
+            result = subprocess.run(
+                ["unrar", "x", "-y", str(archive_path), f"{staging}/"],
+                capture_output=True,
+                timeout=limits.UNRAR_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(
+                f"unrar did not finish within {limits.UNRAR_TIMEOUT // 60} minutes and was stopped"
+            ) from e
+        except FileNotFoundError as e:
+            raise RuntimeError("unrar is not installed; it is needed to extract .rar archives") from e
+        if result.returncode != 0:
+            err = result.stderr.decode(errors='replace') or result.stdout.decode(errors='replace')
+            raise RuntimeError(f"unrar extraction failed: {err}")
+        _check_extracted_tree(staging)
+        for child in list(staging.iterdir()):
+            _merge_move(child, dest / child.name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def extract(archive_path: Path, dest: Path) -> None:
-    """Extract archive_path into dest directory. Supports zip, 7z, rar."""
+    """Extract archive_path into dest directory. Supports zip, 7z, rar.
+
+    Raises LimitExceededError for archives above the limits in lsmm.core.limits.
+    """
     suffix = archive_path.suffix.lower()
     logger.debug("Extracting %s (format: %s) → %s", archive_path.name, suffix, dest)
     if suffix == ".zip":
         with zipfile.ZipFile(archive_path) as z:
             safe_extract_zip(z, dest)
     elif suffix == ".7z":
-        with py7zr.SevenZipFile(archive_path, mode='r') as z:
-            names = z.getnames()
-            for name in names:
-                safe_archive_member_path(dest, name)
-            z.extractall(path=dest)
+        _extract_7z(archive_path, dest)
     elif suffix == ".rar":
-        result = subprocess.run(
-            ["unrar", "x", "-y", str(archive_path), f"{dest}/"],
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            err = result.stderr.decode(errors='replace') or result.stdout.decode(errors='replace')
-            raise RuntimeError(f"unrar extraction failed: {err}")
+        _extract_rar(archive_path, dest)
     else:
         raise ValueError(f"Unsupported archive format: {suffix}")
     logger.debug("Extraction complete: %s", archive_path.name)

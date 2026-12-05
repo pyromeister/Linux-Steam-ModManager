@@ -19,6 +19,7 @@ from pathlib import Path
 
 
 from lsmm.core import net
+from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app, get_path_overrides
 from lsmm.core.installer import (
@@ -137,17 +138,10 @@ class ModFolderEngine(BaseEngine):
                 headers={"User-Agent": USER_AGENT},
             )
             with net.urlopen(dl_req, timeout=120) as resp:
-                total = int(resp.headers.get("Content-Length", 0))
-                downloaded = 0
                 with tmp_zip.open("wb") as f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if on_progress:
-                            on_progress(downloaded, total)
+                    net.stream_to_file(
+                        resp, f, max_bytes=MAX_FRAMEWORK_DOWNLOAD, on_progress=on_progress
+                    )
 
             with zipfile.ZipFile(tmp_zip) as outer:
                 dat_path = next(
