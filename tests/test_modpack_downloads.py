@@ -349,3 +349,85 @@ def test_guided_says_so_when_no_browser_opens(fake_nexus, window, monkeypatch):
     monkeypatch.setattr(modpack, "open_uri", lambda uri: False)
     modpack.start_guided(window, MODS, "stardewvalley")
     assert toasts(window)[-1].startswith("Could not open the browser — open https://www.nexusmods.com/")
+
+
+# ── Browser downloads and skipping ───────────────────────────────────────────
+
+def test_browser_download_is_installed_once_complete(fake_nexus, window, monkeypatch, opened, tmp_path):
+    monkeypatch.setattr(handler.threading, "Thread", SyncThread)
+    session = modpack.start_guided(window, MODS, "stardewvalley", "key")
+    folder = tmp_path / "Downloads"
+    folder.mkdir()
+    (folder / "Other Mod-777-1-0-1700000000.zip").write_bytes(b"x")
+    part = folder / "First-1-1-0-1700000000.zip"
+    part.write_bytes(b"half")
+    (folder / "First-1-1-0-1700000000.zip.part").write_bytes(b"")
+
+    assert session.scan_downloads(folder) == []          # still downloading
+    (folder / "First-1-1-0-1700000000.zip.part").unlink()
+    part.write_bytes(b"complete")
+    assert session.scan_downloads(folder) == []          # size changed since last look
+    assert session.scan_downloads(folder) == [part]      # stable -> installed
+
+    assert fake_nexus["link"] == []                      # no Nexus download needed
+    window.engine.install.assert_called_once()
+    meta = window.engine.install.call_args.kwargs["nexus_meta"]
+    assert (meta["mod_id"], meta["file_id"]) == (1, 10)
+    assert window.engine.install.call_args.args[0].read_bytes() == b"complete"
+    assert opened[-1].endswith("/mods/2?tab=files&file_id=20&nmm=1")  # went on to the next mod
+    assert session.scan_downloads(folder) == []          # not taken twice
+
+
+def test_old_browser_downloads_are_ignored(fake_nexus, window, opened, tmp_path):
+    import os
+    session = modpack.start_guided(window, MODS, "stardewvalley", "key")
+    old = tmp_path / "First-1-1-0-1600000000.zip"
+    old.write_bytes(b"x")
+    os.utime(old, (session.started_at - 3600, session.started_at - 3600))
+    session.scan_downloads(tmp_path)
+    assert session.scan_downloads(tmp_path) == []
+
+
+def test_scan_of_missing_folder_is_harmless(fake_nexus, window, opened, tmp_path):
+    session = modpack.start_guided(window, MODS, "stardewvalley", "key")
+    assert session.scan_downloads(tmp_path / "nope") == []
+
+
+def test_skip_and_reopen(fake_nexus, window, opened):
+    session = modpack.start_guided(window, MODS, "stardewvalley", "key")
+    session.reopen()
+    assert opened[0] == opened[1]
+    session.skip()
+    assert session.position == 2 and session.done == 0
+    assert opened[-1].endswith("/mods/2?tab=files&file_id=20&nmm=1")
+    session.skip()
+    assert session.active is False
+    assert toasts(window)[-1] == "Modpack done — 2 skipped mod(s) still missing"
+
+
+def test_on_update_is_told_about_changes_and_errors_are_contained(fake_nexus, window, opened):
+    seen = []
+    modpack.start_guided(window, MODS, "stardewvalley", "key",
+                         on_update=lambda s: seen.append((s.position, s.active)))
+    modpack._SESSION.skip()
+    modpack._SESSION.on_update = MagicMock(side_effect=RuntimeError("ui gone"))
+    modpack.stop_guided()  # must not raise
+    assert seen == [(1, True), (2, True)]
+
+
+def test_downloads_dir_falls_back_to_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(modpack, "_glib", MagicMock(side_effect=ImportError("no gi")))
+    monkeypatch.setattr(modpack.Path, "home", lambda: tmp_path)
+    assert modpack.downloads_dir() == tmp_path / "Downloads"
+
+
+@pytest.mark.parametrize("name,mod_id", [
+    ("Other Mod-777-1-0-1700000000.zip", 777),
+    ("Unofficial Skyrim Special Edition Patch-266-4-2-5a-1600000000.7z", 266),
+    ("SkyUI-12604-5-2SE-1621340383.rar", 12604),
+    ("readme.txt", None),
+    ("Some-Mod-final.zip", None),
+    ("photo-2024-01-01.zip", None),
+])
+def test_mod_id_from_nexus_filename(name, mod_id):
+    assert modpack.nexus_mod_id_from_filename(name) == mod_id
