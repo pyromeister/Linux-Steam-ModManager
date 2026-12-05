@@ -216,19 +216,21 @@ def fresh_update_check(tmp_path, monkeypatch):
 
 
 def test_update_check_reports_newer_release(fresh_update_check):
-    body = json.dumps({"tag_name": "v1.0.0", "html_url": "https://github.com/x/releases/v1.0.0"}).encode()
+    body = json.dumps([{"tag_name": "v1.0.0", "html_url": "https://github.com/x/releases/v1.0.0"}]).encode()
     with patch.object(net, "request", return_value=body):
         assert updater.check_for_update() == ("v1.0.0", "https://github.com/x/releases/v1.0.0")
 
 
 def test_update_check_is_debounced(fresh_update_check):
-    with patch.object(net, "request", return_value=b'{"tag_name": "v1.0.0"}') as req:
+    with patch.object(net, "request", return_value=b'[{"tag_name": "v1.0.0"}]') as req:
         updater.check_for_update()
         assert updater.check_for_update() is None
     assert req.call_count == 1
 
 
-@pytest.mark.parametrize("side_effect", [http_error(500), urllib.error.URLError("offline"), TimeoutError()])
+@pytest.mark.parametrize(
+    "side_effect", [http_error(500), http_error(404), urllib.error.URLError("offline"), TimeoutError()],
+)
 def test_update_check_is_silent_on_errors(fresh_update_check, side_effect):
     with patch.object(net, "request", side_effect=side_effect):
         assert updater.check_for_update() is None
@@ -237,3 +239,26 @@ def test_update_check_is_silent_on_errors(fresh_update_check, side_effect):
 def test_update_check_ignores_broken_json(fresh_update_check):
     with patch.object(net, "request", return_value=b"<html>"):
         assert updater.check_for_update() is None
+
+
+def _rel(tag, pre=False, draft=False):
+    return {"tag_name": tag, "html_url": f"https://x/{tag}", "prerelease": pre, "draft": draft}
+
+
+def test_update_check_sees_prereleases_while_on_alpha():
+    releases = [_rel("v0.4.1-alpha", pre=True), _rel("v0.4.0-alpha", pre=True), _rel("v0.5.0", draft=True)]
+    assert updater.newest_release(releases, "0.4.0-alpha") == ("v0.4.1-alpha", "https://x/v0.4.1-alpha")
+    assert updater.newest_release(releases, "0.4.1-alpha") is None
+
+
+def test_update_check_stable_ignores_prereleases():
+    releases = [_rel("v1.1.0-beta", pre=True), _rel("v1.0.1")]
+    assert updater.newest_release(releases, "1.0.0") == ("v1.0.1", "https://x/v1.0.1")
+    assert updater.newest_release(releases, "1.0.1") is None
+
+
+def test_version_key_orders_prerelease_before_final():
+    key = updater._parse_version
+    assert key("v1.0.0-alpha") < key("1.0.0") < key("v1.0.1-alpha")
+    assert key("0.4.1-alpha") > key("0.4.0-alpha")
+    assert updater.newest_release({"message": "Not Found"}, "0.4.0") is None
