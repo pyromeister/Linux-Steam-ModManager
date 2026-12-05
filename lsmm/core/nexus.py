@@ -310,3 +310,31 @@ def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | No
             raise RuntimeError(
                 f"Checksum mismatch for {dest.name}: expected {expected_md5}, got {actual}"
             )
+
+
+_UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f/\\]')
+
+
+def _clean_filename(name: str) -> str:
+    name = _UNSAFE_FILENAME_CHARS.sub("_", name).strip().strip(".")
+    return name[:200]
+
+
+def nxm_archive_filename(dl_url: str, nxm: dict, file_entry: dict | None = None) -> str:
+    """Choose the local file name for an NXM download.
+
+    Prefers the archive name Nexus reports for the file (``file_name``), then
+    the percent-decoded last segment of the CDN URL, then a generic name. The
+    result is a single path component; the extension may still be missing or
+    wrong, which installer.ensure_archive_suffix() fixes after the download.
+    """
+    candidates = []
+    if file_entry and isinstance(file_entry.get("file_name"), str):
+        candidates.append(file_entry["file_name"])
+    url_path = urllib.parse.urlsplit(dl_url).path
+    candidates.append(urllib.parse.unquote(url_path.rsplit("/", 1)[-1]))
+    for raw in candidates:
+        name = _clean_filename(raw)
+        if name:
+            return name
+    return f"mod_{nxm['mod_id']}_{nxm['file_id']}"

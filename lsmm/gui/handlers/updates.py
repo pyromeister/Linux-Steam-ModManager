@@ -49,7 +49,8 @@ def do_check_updates(window, api_key: str):
 
 
 def update_all_async(window, updates: list):
-    from lsmm.core.nexus import get_download_link, download_file
+    from lsmm.core.installer import ensure_archive_suffix
+    from lsmm.core.nexus import get_download_link, download_file, nxm_archive_filename
 
     api_key = get_nexus_api_key()
 
@@ -60,7 +61,7 @@ def update_all_async(window, updates: list):
             try:
                 GLib.idle_add(window.status_label.set_text, f"Updating {mod_name}…")
                 dl_url = get_download_link(nxm, api_key)
-                filename = dl_url.split("/")[-1].split("?")[0]
+                filename = nxm_archive_filename(dl_url, nxm)
                 slug = window._game_slug or "unknown"
                 dest = ARCHIVES_DIR / slug / filename
 
@@ -70,6 +71,7 @@ def update_all_async(window, updates: list):
 
                 GLib.idle_add(window._progress_set, 0.0)
                 download_file(dl_url, dest, on_progress=on_progress)
+                dest = ensure_archive_suffix(dest)
                 GLib.idle_add(window._progress_start_pulse)
                 try:
                     window.engine.install(dest)
