@@ -41,6 +41,12 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 - Named mod profiles/loadouts per game
 - Path overrides for game root, data directory, Proton prefix, and script-extender paths
 
+**Game-specific support**
+- Bethesda plugin management and script-extender helpers for SFSE, SKSE, F4SE, and NVSE
+- Cyberpunk 2077 support for ArchiveXL, redscript, Cyber Engine Tweaks, RED4ext, and REDmod
+- BepInEx framework setup for supported Unity games
+- SMAPI setup for Stardew Valley and native load-order management for RimWorld
+
 **Nexus Mods integration**
 - Requires a free [Nexus API key](https://www.nexusmods.com/users/myaccount?tab=api)
 - NXM download handling with expiry/error feedback
@@ -130,7 +136,8 @@ Bundled profiles are generated from `lsmm/games/*.json`.
 |--------|---------------|
 | Bethesda | Starfield, Skyrim Special Edition, Fallout 4, Fallout: New Vegas |
 | BepInEx | The Planet Crafter, Craftopia |
-| ModFolder / SMAPI | Stardew Valley, 7 Days to Die |
+| RED4 | Cyberpunk 2077 |
+| ModFolder / SMAPI | Stardew Valley, 7 Days to Die, inZOI |
 | RimWorld | RimWorld |
 
 [Full list with profile slugs, App IDs, and testing status →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games)

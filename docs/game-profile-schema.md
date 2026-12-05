@@ -18,7 +18,7 @@ Drop a file in the user directory to add a new game or override a bundled profil
 | `name` | string | Display name shown in the UI |
 | `steam_app_id` | string | Steam application ID |
 | `engine` | string | Engine plugin — see [Engines](#engines) |
-| `game_exe` | string | Game executable filename |
+| `game_exe` | string | Executable path relative to the game root |
 | `install_subdir` | string | Folder name inside `steamapps/common/` |
 
 ## Common optional fields
@@ -32,15 +32,18 @@ Drop a file in the user directory to add a new game or override a bundled profil
 | `modfolder` | object | Required for `modfolder` engine profiles |
 | `smapi` | object | Optional SMAPI auto-install metadata for Stardew Valley-style profiles |
 | `bepinex` | object | Optional BepInEx install metadata |
+| `red4ext` | object | RED4ext release metadata for `red4` profiles |
+| `redmod` | object | REDmod executable metadata for `red4` profiles |
 
 ## Engines
 
 | Value | Use for |
 |-------|---------|
 | `bethesda` | Starfield, Skyrim SE, Fallout 4, Fallout: New Vegas — manages `Data/` and `Plugins.txt` |
-| `modfolder` | Stardew Valley, 7 Days to Die — copies files into a dedicated mods folder |
+| `modfolder` | Stardew Valley, 7 Days to Die, inZOI — copies files into a dedicated mods folder |
 | `bepinex` | The Planet Crafter, Craftopia — Unity + BepInEx |
 | `rimworld` | RimWorld — manages RimWorld mod folders and `ModsConfig.xml` |
+| `red4` | Cyberpunk 2077 — routes RED4 mods and manages RED4ext/REDmod integration |
 
 ## Script extender
 
@@ -76,13 +79,15 @@ Required when `"engine": "modfolder"`.
 
 ```json
 "modfolder": {
-  "mods_dir": "Mods"
+  "mods_dir": "Mods",
+  "proton_documents": false
 }
 ```
 
 | Field | Description |
 |-------|-------------|
 | `mods_dir` | Subdirectory inside the game folder where mods are placed |
+| `proton_documents` | Resolve `mods_dir` below the game's Proton Documents directory instead of the game root |
 
 ## SMAPI options
 
@@ -118,6 +123,26 @@ Optional metadata used by the BepInEx engine.
 | `plugins_dir` | Plugins folder relative to the game root |
 | `build` | BepInEx build flavor, e.g. `win_x64` |
 | `github_repo` | GitHub repo used for BepInEx release lookup when available |
+
+## RED4 options
+
+Used by the `red4` engine for Cyberpunk 2077. RED4ext is downloaded from
+GitHub releases, while REDmod is invoked through `protontricks-launch` when a
+mod contains REDmod metadata.
+
+```json
+"red4ext": {
+  "github_repo": "WopsS/RED4ext"
+},
+"redmod": {
+  "executable": "tools/redmod/bin/redMod.exe"
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `red4ext.github_repo` | GitHub repository used to locate RED4ext releases |
+| `redmod.executable` | REDmod executable path relative to the game root |
 
 ## Examples
 
@@ -173,6 +198,26 @@ Optional metadata used by the BepInEx engine.
     "plugins_dir": "BepInEx/plugins",
     "build": "win_x64",
     "github_repo": "BepInEx/BepInEx"
+  }
+}
+```
+
+### RED4 game
+
+```json
+{
+  "name": "Cyberpunk 2077",
+  "steam_app_id": "1091500",
+  "engine": "red4",
+  "game_exe": "bin/x64/Cyberpunk2077.exe",
+  "install_subdir": "Cyberpunk 2077",
+  "nexus_domain": "cyberpunk2077",
+  "proton": true,
+  "red4ext": {
+    "github_repo": "WopsS/RED4ext"
+  },
+  "redmod": {
+    "executable": "tools/redmod/bin/redMod.exe"
   }
 }
 ```
