@@ -40,6 +40,41 @@ def _modfolder_engine(tmp_path, monkeypatch):
     return ModFolderEngine(profile)
 
 
+# ── proton_documents path resolution ─────────────────────────────────────────
+
+def test_modfolder_proton_documents_resolves_via_pfx(tmp_path, monkeypatch):
+    from lsmm.engines.modfolder import ModFolderEngine
+    monkeypatch.setattr("lsmm.engines.modfolder.find_library_for_app", lambda _: tmp_path)
+    profile = {
+        "steam_app_id": "2456740",
+        "install_subdir": "inZOI",
+        "modfolder": {"proton_documents": "inZOI/Mods"},
+    }
+    engine = ModFolderEngine(profile)
+    expected = (
+        tmp_path / "steamapps/compatdata/2456740/pfx"
+        / "drive_c/users/steamuser/Documents/inZOI/Mods"
+    )
+    assert engine.mods_dir == expected
+
+
+def test_modfolder_mods_dir_override_beats_proton_documents(tmp_path, monkeypatch):
+    from lsmm.engines.modfolder import ModFolderEngine
+    override_path = tmp_path / "custom_mods"
+    monkeypatch.setattr("lsmm.engines.modfolder.find_library_for_app", lambda _: tmp_path)
+    monkeypatch.setattr(
+        "lsmm.engines.modfolder.get_path_overrides",
+        lambda _: {"mods_dir": str(override_path)},
+    )
+    profile = {
+        "steam_app_id": "2456740",
+        "install_subdir": "inZOI",
+        "modfolder": {"proton_documents": "inZOI/Mods"},
+    }
+    engine = ModFolderEngine(profile)
+    assert engine.mods_dir == override_path
+
+
 # ── Manifest preserved on delete failure (BepInEx) ───────────────────────────
 
 def test_bepinex_manifest_preserved_on_delete_failure(tmp_path, fake_manifest, monkeypatch):

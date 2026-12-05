@@ -1,0 +1,12 @@
+{
+  "name": "inZOI",
+  "steam_app_id": "2456740",
+  "engine": "modfolder",
+  "game_exe": "inZOI.exe",
+  "install_subdir": "inZOI",
+  "nexus_domain": "inzoi",
+  "proton": true,
+  "modfolder": {
+    "proton_documents": "inZOI/Mods"
+  }
+}

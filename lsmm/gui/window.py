@@ -693,6 +693,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._select_game(slug)
         else:
             self._toast(f"No profile for Nexus domain: {parsed.get('game_domain')}")
+            return GLib.SOURCE_REMOVE
 
         api_key = get_nexus_api_key()
         if not api_key:
@@ -733,7 +734,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         dialog.set_default_response("import")
         dialog.connect(
             "response",
-            lambda d, r: do_nxm_import(self, entry.get_text(), api_key) if r == "import" else None,
+            lambda d, r: self._handle_startup_nxm(entry.get_text()) if r == "import" else None,
         )
         dialog.present()
 

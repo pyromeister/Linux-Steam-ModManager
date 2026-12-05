@@ -203,6 +203,10 @@ class ModFolderEngine(BaseEngine):
         self.game_root = steam_lib / "steamapps/common" / subdir
         mods_rel = profile.get("modfolder", {}).get("mods_dir", "Mods")
         self.mods_dir = self.game_root / mods_rel
+        proton_docs = profile.get("modfolder", {}).get("proton_documents")
+        if proton_docs:
+            proton_pfx = steam_lib / f"steamapps/compatdata/{app_id}/pfx"
+            self.mods_dir = proton_pfx / "drive_c/users/steamuser/Documents" / proton_docs
         ov = get_path_overrides(str(app_id))
         if ov.get("game_root"):
             self.game_root = Path(ov["game_root"])
@@ -365,8 +369,13 @@ class ModFolderEngine(BaseEngine):
             if entry.get("game") not in (None, game_slug):
                 continue
             files = entry.get("files", [])
-            # Skip entries whose files belong to a different game_root (stale override)
-            if files and not any(Path(f).is_relative_to(self.game_root) for f in files):
+            # Skip entries whose files belong to a different game_root (stale override).
+            # Staged mods are exempt: their active state is determined by is_folder_deployed,
+            # not by file paths, which may be in the Proton prefix or staging dir.
+            if files and not is_staged(game_slug, mod_name) and not any(
+                Path(f).is_relative_to(self.game_root) or Path(f).is_relative_to(self.mods_dir)
+                for f in files
+            ):
                 continue
             if is_staged(game_slug, mod_name):
                 active = is_folder_deployed(game_slug, mod_name, self.mods_dir)
