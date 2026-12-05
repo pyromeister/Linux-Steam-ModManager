@@ -52,6 +52,67 @@ def temp_extract_dir():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# Leading bytes of the archive formats extract() understands. Nexus download
+# URLs do not always end in the archive's real name, so the saved file can
+# carry no (or the wrong) extension; the content is what counts.
+_ARCHIVE_MAGIC = (
+    (b"PK\x03\x04", ".zip"),
+    (b"PK\x05\x06", ".zip"),  # empty zip
+    (b"7z\xbc\xaf\x27\x1c", ".7z"),
+    (b"Rar!\x1a\x07", ".rar"),  # RAR 4 and RAR 5
+)
+
+
+def detect_archive_format(path: Path) -> str | None:
+    """Return ".zip", ".7z" or ".rar" from the file's leading bytes, or None."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(8)
+    except OSError:
+        return None
+    for magic, ext in _ARCHIVE_MAGIC:
+        if head.startswith(magic):
+            return ext
+    return None
+
+
+def describe_non_archive(path: Path) -> str:
+    """Short human hint for a file that is not a supported archive."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(512)
+    except OSError:
+        return "file could not be read"
+    if not head:
+        return "file is empty"
+    text = head.lstrip().lower()
+    if text.startswith((b"<!doctype html", b"<html", b"<?xml", b"<error")):
+        return "server sent a web page or error message instead of the archive"
+    if text.startswith((b"{", b"[")):
+        return "server sent a JSON response instead of the archive"
+    return f"unknown file type (starts with {head[:8].hex(' ')})"
+
+
+def ensure_archive_suffix(path: Path) -> Path:
+    """Rename path so its extension matches its real archive format.
+
+    Returns the (possibly new) path. Raises ValueError if the file is not a
+    zip, 7z or rar archive at all, with a hint about what it is instead.
+    """
+    fmt = detect_archive_format(path)
+    if fmt is None:
+        raise ValueError(
+            f"Unsupported archive format: {path.name} ({describe_non_archive(path)})"
+        )
+    if path.suffix.lower() == fmt:
+        return path
+    target = path.with_name(path.name + fmt)
+    target.unlink(missing_ok=True)
+    path.rename(target)
+    logger.debug("Renamed %s → %s (detected %s)", path.name, target.name, fmt)
+    return target
+
+
 def safe_archive_member_path(dest: Path, member_name: str) -> Path:
     """Return member path inside dest, or raise if it would escape dest."""
     dest = dest.resolve()

@@ -1,22 +1,22 @@
 import logging
 import threading
 import time
-import urllib.parse
-from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib
 
 from lsmm.core.config import ARCHIVES_DIR
-from lsmm.core.installer import ConflictError
+from lsmm.core.installer import ConflictError, ensure_archive_suffix
 from lsmm.core.nexus import NxmExpiredError, nxm_error_message as _nxm_error_message
 
 logger = logging.getLogger(__name__)
 
 
 def do_nxm_import(window, url: str, api_key: str):
-    from lsmm.core.nexus import parse_nxm, get_download_link, get_mod_files, download_file
+    from lsmm.core.nexus import (
+        parse_nxm, get_download_link, get_mod_files, download_file, nxm_archive_filename,
+    )
 
     nxm = parse_nxm(url.strip())
     if not nxm:
@@ -38,12 +38,6 @@ def do_nxm_import(window, url: str, api_key: str):
                 GLib.idle_add(window._toast, _nxm_error_message(link_err))
                 return
 
-            filename = Path(urllib.parse.urlparse(dl_url).path).name
-            if not filename or "\x00" in filename:
-                filename = f"mod_{nxm['mod_id']}_{nxm['file_id']}.zip"
-            slug = window._game_slug or "unknown"
-            dest = ARCHIVES_DIR / slug / filename
-
             file_entry = None
             try:
                 files = get_mod_files(nxm["game_domain"], nxm["mod_id"], api_key)
@@ -51,6 +45,10 @@ def do_nxm_import(window, url: str, api_key: str):
                 expected_md5 = file_entry.get("md5") if file_entry else None
             except Exception:
                 expected_md5 = None
+
+            filename = nxm_archive_filename(dl_url, nxm, file_entry)
+            slug = window._game_slug or "unknown"
+            dest = ARCHIVES_DIR / slug / filename
 
             GLib.idle_add(window.status_label.set_text, f"Downloading {filename}...")
             GLib.idle_add(window._progress_set, 0.0)
@@ -60,6 +58,10 @@ def do_nxm_import(window, url: str, api_key: str):
                     GLib.idle_add(window._progress_set, downloaded / total)
 
             download_file(dl_url, dest, on_progress=on_dl_progress, expected_md5=expected_md5)
+            # The CDN URL does not always carry the archive's extension; pick
+            # the format from the file content so extract() can handle it.
+            dest = ensure_archive_suffix(dest)
+            filename = dest.name
 
             GLib.idle_add(window.status_label.set_text, f"Installing {filename}...")
             GLib.idle_add(window._progress_start_pulse)
