@@ -250,3 +250,35 @@ def test_bethesda_leaves_script_extender_dlls_alone():
     from lsmm.engines.bethesda import BethesdaEngine
     assert {"framework", "se_plugin"} <= BethesdaEngine.bulk_toggle_skip_kinds
     assert "unmanaged" not in BethesdaEngine.bulk_toggle_skip_kinds
+
+
+def test_red4_nexus_copy_of_red4ext_is_treated_as_framework(red4, tmp_path):
+    install_red4_mods(red4, tmp_path)
+    with patch.object(red4, "compile_redmods"):
+        red4.install(make_zip(tmp_path / "fw.zip", {"red4ext/RED4ext.dll": b"dll",
+                                                     "bin/x64/winmm.dll": b"proxy"}),
+                     mod_name="RED4ext 2380 1.31.1", staging=True)
+    kinds = {m["name"]: m["kind"] for m in red4.list_mods()}
+    assert kinds["RED4ext 2380 1.31.1"] == "framework" and kinds["Plain"] == "mod"
+    with patch.object(red4, "compile_redmods"):
+        result = set_all_mods_active(red4, False)
+    assert "RED4ext 2380 1.31.1" in result.protected and not result.failed
+    assert (red4.game_root / "red4ext/RED4ext.dll").exists()
+
+
+def test_red4_bulk_reports_progress_and_state_sticks(red4, tmp_path):
+    install_red4_mods(red4, tmp_path)
+    seen = []
+    with patch.object(red4, "compile_redmods"):
+        set_all_mods_active(red4, False, on_progress=lambda d, t: seen.append((d, t)))
+        assert not any(m["active"] for m in red4.list_mods())
+        set_all_mods_active(red4, True)
+    assert seen == [(1, 3), (2, 3), (3, 3)]
+    assert all(m["active"] for m in red4.list_mods())
+
+
+def test_generic_engine_reports_progress():
+    engine = FakeEngine(fake_mods())
+    seen = []
+    set_all_mods_active(engine, False, on_progress=lambda d, t: seen.append((d, t)))
+    assert seen == [(1, 2), (2, 2)]

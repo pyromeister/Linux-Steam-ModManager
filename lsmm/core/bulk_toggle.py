@@ -52,14 +52,20 @@ def bulk_targets(engine, active: bool, query: str = "") -> tuple[list[str], list
     return targets, protected
 
 
-def set_all_mods_active(engine, active: bool, query: str = "") -> BulkToggleResult:
-    """Enable (or disable) every installed mod; failures don't stop the rest."""
+def set_all_mods_active(
+    engine, active: bool, query: str = "", on_progress=None,
+) -> BulkToggleResult:
+    """Enable (or disable) every installed mod; failures don't stop the rest.
+
+    ``on_progress(done, total)`` reports how many mods are through.
+    """
     targets, protected = bulk_targets(engine, active, query)
     result = BulkToggleResult(active=active, protected=protected)
     if not targets:
         return result
+    logger.info("%s all: %d mods to change", "Enable" if active else "Disable", len(targets))
     try:
-        failed = engine.set_mods_active(targets, active)
+        failed = engine.set_mods_active(targets, active, on_progress=on_progress)
     except Exception as error:  # noqa: BLE001 - engine without batch support
         failed = {name: error for name in targets}
     result.failed = dict(failed)

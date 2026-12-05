@@ -969,11 +969,33 @@ class RED4Engine(BaseEngine):
             if entry.get("game") != game_slug or name == self.framework_name:
                 continue
             active = self._is_mod_active(game_slug, name)
+            kind = "framework" if self._is_framework_copy(name, game_slug) else "mod"
             result.append({
-                "name": name, "active": active, "plugins": [], "kind": "mod",
+                "name": name, "active": active, "plugins": [], "kind": kind,
                 "nexus": entry.get("nexus"),
             })
         return result
+
+    def _is_framework_copy(self, name: str, game_slug: str | None = None) -> bool:
+        """True for RED4ext itself and for a mod that ships RED4ext's own DLL.
+
+        A RED4ext archive downloaded from Nexus is installed as an ordinary
+        mod; its files clash with the RED4ext LSMM set up, so bulk toggling
+        leaves it alone.
+        """
+        if name == self.framework_name:
+            return True
+        staging = get_mod_staging_dir(game_slug or self.profile.get("slug", "cyberpunk_2077"), name)
+        try:
+            for folder in staging.iterdir():
+                if folder.is_dir() and folder.name.casefold() == "red4ext":
+                    return any(
+                        item.name.casefold() == "red4ext.dll" and item.is_file()
+                        for item in folder.iterdir()
+                    )
+        except OSError:
+            return False
+        return False
 
     def enable_mod(self, mod_name: str) -> None:
         entry = load_manifest(self.game_slug).get(mod_name)
@@ -1012,7 +1034,9 @@ class RED4Engine(BaseEngine):
                 self._recompile_after_rollback(error)
                 raise
 
-    def set_mods_active(self, mod_names: list[str], active: bool) -> dict[str, Exception]:
+    def set_mods_active(
+        self, mod_names: list[str], active: bool, on_progress=None,
+    ) -> dict[str, Exception]:
         """Deploy or undeploy several mods, compiling REDmods only once.
 
         Mods that fail (not installed, file conflict) are reported and skipped.
@@ -1023,11 +1047,13 @@ class RED4Engine(BaseEngine):
         manifest = load_manifest(self.game_slug)
         failures: dict[str, Exception] = {}
         changed_redmods: list[tuple[str, bool]] = []
-        for name in mod_names:
+        for index, name in enumerate(mod_names, 1):
+            if on_progress and index > 1:
+                on_progress(index - 1, len(mod_names))
             entry = manifest.get(name)
             try:
-                if name == self.framework_name:
-                    raise ValueError(f"{name} is the mod framework and stays enabled")
+                if self._is_framework_copy(name, game_slug):
+                    raise ValueError(f"{name} is the mod framework and stays as it is")
                 if not entry or not is_staged(game_slug, name):
                     raise ValueError(f"Mod not installed: {name}")
                 was_active = self._is_mod_active(game_slug, name)
@@ -1045,6 +1071,8 @@ class RED4Engine(BaseEngine):
                 continue
             if entry.get("redmod") and was_active != active:
                 changed_redmods.append((name, was_active))
+        if on_progress and mod_names:
+            on_progress(len(mod_names), len(mod_names))
         if changed_redmods:
             try:
                 self.compile_redmods()
