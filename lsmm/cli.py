@@ -23,6 +23,7 @@ from pathlib import Path
 from lsmm.core.config import load_profile, LOG_PATH
 from lsmm.core.utils import available_games
 from lsmm.engines import load_engine
+from lsmm.core.version import APP_VERSION_DISPLAY
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Game profile slug (default: starfield)",
     )
 
+    parser.add_argument("--version", action="version", version=f"%(prog)s {APP_VERSION_DISPLAY}")
+
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     sub.required = True
 
@@ -185,7 +188,37 @@ def _build_parser() -> argparse.ArgumentParser:
     # games
     sub.add_parser("games", help="List available game profiles")
 
+    # self-update
+    p = sub.add_parser("self-update", help="Update LSMM itself (git checkout: git pull + dependencies)")
+    p.add_argument("--check", action="store_true", help="Only check, do not update")
+
     return parser
+
+
+def cmd_self_update(args) -> int:
+    from lsmm.core import selfupdate
+    print(f"LSMM {APP_VERSION_DISPLAY}")
+    if selfupdate.install_kind() != "git":
+        print(selfupdate.package_update_hint())
+        return 0
+    root = selfupdate.repo_root()
+    status = selfupdate.check_git(root)
+    if not status.update_available:
+        print(status.problem or "Already up to date.")
+        return 0
+    print(f"{status.behind} new change(s) on {status.upstream}:")
+    for subject in status.commits:
+        print(f"  - {subject}")
+    if status.problem:
+        print(f"Cannot update: {status.problem}", file=sys.stderr)
+        return 1
+    if args.check:
+        return 0
+    result = selfupdate.apply_git_update(root)
+    print(f"Updated to {result.new_head[:8]} ({len(result.changed_files)} files changed).")
+    if result.deps_message:
+        print(result.deps_message)
+    return 0 if result.deps in ("unchanged", "installed") else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "games":
             cmd_games(None, args)
             return 0
+        if args.command == "self-update":
+            return cmd_self_update(args)
         engine = _load_engine(args.game)
         COMMANDS[args.command](engine, args)
     except KeyboardInterrupt:

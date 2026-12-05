@@ -917,6 +917,11 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _check_for_update(self):
         if not get_check_updates_on_launch():
             return
+        from lsmm.core import selfupdate
+        if selfupdate.install_kind() == "git":
+            from lsmm.gui.dialogs.self_update import check_git_in_background
+            check_git_in_background(self)
+            return
         result = check_for_update()
         if result:
             tag, url = result

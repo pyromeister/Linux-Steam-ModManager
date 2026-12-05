@@ -4,13 +4,15 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from lsmm.core.config import set_update_snooze
+from lsmm.core.selfupdate import package_update_hint
 
 
 def show_update_snooze_dialog(window, tag: str, release_url: str):
     dialog = Adw.MessageDialog(
         transient_for=window,
         heading=f"Update available: {tag}",
-        body="A new version of Linux Steam ModManager is ready.\nChoose when to be reminded again.",
+        body="A new version of Linux Steam ModManager is ready.\n"
+             f"{package_update_hint()}\nChoose when to be reminded again.",
     )
 
     def _open_release(_btn):
