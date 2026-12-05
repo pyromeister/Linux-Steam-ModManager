@@ -226,6 +226,7 @@ class ModFolderEngine(BaseEngine):
         force: bool = False,
         nexus_meta: dict | None = None,
         fomod_files: list[tuple[str, str]] | None = None,
+        staging: bool = True,
     ) -> None:
         name = mod_name or archive_path.stem
         game_slug = self.profile.get("slug")
@@ -249,7 +250,7 @@ class ModFolderEngine(BaseEngine):
             archive_cache = cache_archive(archive_path, game_slug)
             self.mods_dir.mkdir(parents=True, exist_ok=True)
 
-            if self.supports_staging:
+            if self.supports_staging and staging:
                 logger.info("Staging files...")
                 staging_dir = get_mod_staging_dir(game_slug, name)
                 if staging_dir.exists():

@@ -233,6 +233,8 @@ def test_list_mods_tracked_and_untracked(engine, tmp_path):
     assert "untracked" not in mods["ModA"]
     assert mods["Manual"]["active"] is False
     assert mods["Manual"]["untracked"] is True
+    # profiles/collections filter on "kind" (apply_profile used to KeyError on RimWorld)
+    assert {m["kind"] for m in mods.values()} == {"mod"}
 
 
 def test_list_mods_ignores_other_games(engine, tmp_path):
