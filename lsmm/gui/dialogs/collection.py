@@ -5,6 +5,8 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from lsmm.core import profiles as prof
+from lsmm.core.config import get_nexus_api_key
+from lsmm.core.nexus import file_page_url
 
 
 def show_collection_import_dialog(parent, name: str, mod_count: int = 0):
@@ -15,9 +17,9 @@ def show_collection_import_dialog(parent, name: str, mod_count: int = 0):
         body=(
             f"Profile <b>{GLib.markup_escape_text(name)}</b>"
             f"{GLib.markup_escape_text(count_text)} has been saved.\n\n"
-            "Nexus Mods requires downloading each mod individually. "
-            "Install the mods via <b>NXM links</b> on the collection page, "
-            "then use <b>Profiles/Modpacks → Check Mods</b> to see what's still missing."
+            "Open <b>Profiles/Modpacks → Check Mods</b> to install the missing mods: "
+            "with Nexus Premium in one go, with a free account step by step "
+            "(one click on Nexus per mod, LSMM opens the next one for you)."
         ),
     )
     dialog.set_body_use_markup(True)
@@ -98,8 +100,10 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
                 row_box.append(opt)
 
             if game_domain:
-                uri = f"https://www.nexusmods.com/{game_domain}/mods/{mod['mod_id']}"
+                uri = file_page_url(mod.get("game_domain") or game_domain,
+                                    mod["mod_id"], mod.get("file_id"))
                 link_btn = Gtk.LinkButton(uri=uri, label="Open")
+                link_btn.set_tooltip_text("Open this file on Nexus Mods")
                 link_btn.set_valign(Gtk.Align.CENTER)
                 row_box.append(link_btn)
 
@@ -110,6 +114,8 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
         box.append(listbox)
         return box
 
+    if missing_mods and game_domain:
+        outer.append(_make_install_bar(window, win, missing_mods, game_domain))
     if missing_mods:
         outer.append(_make_section(
             f"Missing ({len(missing_mods)})", missing_mods, "warning"
@@ -125,3 +131,87 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
     toolbar_view.set_content(scroll)
     win.set_content(toolbar_view)
     win.present()
+
+
+def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Widget:
+    """Buttons that install every missing mod (Premium) or walk through them."""
+    from lsmm.gui.handlers import modpack
+
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    box.set_margin_start(12)
+    box.set_margin_end(12)
+    box.set_margin_top(12)
+
+    has_optional = any(m.get("optional") for m in missing)
+    opt_check = Gtk.CheckButton(label="Include optional")
+    opt_check.set_hexpand(True)
+    if has_optional:
+        box.append(opt_check)
+    else:
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        box.append(spacer)
+
+    def selected() -> list:
+        return [m for m in missing if opt_check.get_active() or not m.get("optional")]
+
+    def api_key_or_toast() -> str | None:
+        key = get_nexus_api_key()
+        if not key:
+            window._toast("Set your Nexus API key in Settings first")
+        return key
+
+    def on_guided(_btn):
+        if not api_key_or_toast():
+            return
+        mods = selected()
+        dialog.close()
+        modpack.start_guided(window, mods, game_domain)
+
+    def on_install_all(_btn):
+        key = api_key_or_toast()
+        if not key:
+            return
+        mods = selected()
+        dialog.close()
+        modpack.install_all(window, mods, game_domain, key,
+                            on_not_premium=lambda: _show_free_account_dialog(window, mods, game_domain))
+
+    guided_btn = Gtk.Button(label="Step by Step")
+    guided_btn.set_tooltip_text(
+        "Opens each missing file on Nexus. Click “Mod Manager Download” there; "
+        "LSMM installs it and opens the next one."
+    )
+    guided_btn.connect("clicked", on_guided)
+    box.append(guided_btn)
+
+    install_btn = Gtk.Button(label="Install All")
+    install_btn.add_css_class("suggested-action")
+    install_btn.set_tooltip_text("Download and install every missing mod (needs Nexus Premium)")
+    install_btn.connect("clicked", on_install_all)
+    box.append(install_btn)
+    return box
+
+
+def _show_free_account_dialog(window, mods: list, game_domain: str):
+    from lsmm.gui.handlers import modpack
+
+    dialog = Adw.MessageDialog(
+        transient_for=window,
+        heading="One-click install needs Nexus Premium",
+        body=(
+            "Nexus Mods only allows automatic downloads for Premium accounts. "
+            "With a free account you click “Mod Manager Download” once per mod on the website.\n\n"
+            f"LSMM can guide you through the {len(mods)} missing mods: it opens each file page, "
+            "installs the download in the background and opens the next one."
+        ),
+    )
+    dialog.add_response("cancel", "Cancel")
+    dialog.add_response("guided", "Step by Step")
+    dialog.set_response_appearance("guided", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_default_response("guided")
+    dialog.connect(
+        "response",
+        lambda _d, r: modpack.start_guided(window, mods, game_domain) if r == "guided" else None,
+    )
+    dialog.present()
