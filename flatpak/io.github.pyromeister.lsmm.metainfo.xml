@@ -38,6 +38,14 @@
   </provides>
 
   <releases>
+    <release version="0.4.0-alpha" date="2026-12-05">
+      <description>
+        <p>Adds Cyberpunk 2077 support with RED4ext, REDmod, ArchiveXL,
+        redscript, and Cyber Engine Tweaks integration; adds an inZOI profile;
+        improves Proton Documents mod discovery; and refreshes the README and
+        game-profile documentation.</p>
+      </description>
+    </release>
     <release version="0.3.1-alpha" date="2026-05-30">
       <description>
         <p>Bug fixes: 7z ZSTD and RAR5 archive extraction (py7zr + unrar),
