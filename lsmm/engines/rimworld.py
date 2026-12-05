@@ -127,7 +127,7 @@ class RimWorldEngine(BaseEngine):
             if not force:
                 dest = self.mods_dir / folder_name
                 if dest.exists():
-                    manifest = load_manifest()
+                    manifest = load_manifest(self.game_slug)
                     if name in manifest:
                         raise ConflictError([(folder_name, name)])
 
@@ -189,7 +189,7 @@ class RimWorldEngine(BaseEngine):
 
     def uninstall(self, mod_name: str) -> None:
         game_slug = self._game_slug()
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             # Untracked mod directory
             mod_dir = self.mods_dir / mod_name
@@ -218,7 +218,7 @@ class RimWorldEngine(BaseEngine):
             remove_staged_mod(game_slug, mod_name)
             if pkg_id:
                 self._deactivate_package(pkg_id)
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
             return
 
@@ -252,7 +252,7 @@ class RimWorldEngine(BaseEngine):
             logger.warning("Partial uninstall of %s — %d file(s) not removed: %s",
                            mod_name, len(failed), failed)
         else:
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
 
     # ── List ─────────────────────────────────────────────────────────────────
@@ -264,7 +264,7 @@ class RimWorldEngine(BaseEngine):
         if not self.mods_dir.exists():
             return result
 
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         game_slug = self._game_slug()
 
         # Tracked mods first
@@ -332,7 +332,7 @@ class RimWorldEngine(BaseEngine):
 
     def _package_id_for(self, mod_name: str) -> str | None:
         """Resolve mod_name → packageId via manifest or Mods/ scan."""
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         game_slug = self._game_slug()
         entry = manifest.get(mod_name)
         if entry and entry.get("game") in (None, game_slug):

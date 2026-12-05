@@ -128,7 +128,7 @@ def test_setup_framework_downloads_extracts_and_records(engine):
         assert engine.setup_framework() == "v5.4.23"
     assert urlopen.call_args_list[1].args[0].full_url.endswith("BepInEx_linux_x64_5.4.23.zip")
     assert engine.is_framework_installed()
-    entry = load_manifest()["BepInEx"]
+    entry = load_manifest("valheim")["BepInEx"]
     assert entry["nexus"] == {"source": "github", "version": "v5.4.23"}
     assert len(entry["files"]) == 3
     assert {m["name"]: m["kind"] for m in engine.list_mods()}["BepInEx"] == "framework"
@@ -171,7 +171,7 @@ def test_install_bepinex_layout_goes_to_game_root(engine, tmp_path):
     assert (engine.game_root / "BepInEx/plugins/Pack/icon.png").exists()
     assert (engine.game_root / "BepInEx/config/pack.cfg").exists()
     assert not staging.is_staged("valheim", "Pack")
-    assert "Pack" in load_manifest()
+    assert "Pack" in load_manifest("valheim")
 
 
 def test_install_conflict_with_other_mod(engine, tmp_path):
@@ -199,7 +199,7 @@ def test_uninstall_staged(engine, tmp_path):
     engine.uninstall("P")
     assert not (engine.plugins_dir / "P").exists()
     assert not staging.is_staged("valheim", "P")
-    assert "P" not in load_manifest()
+    assert "P" not in load_manifest("valheim")
 
 
 def test_uninstall_restores_backup_and_cleans_empty_dirs(engine, tmp_path):
@@ -212,7 +212,7 @@ def test_uninstall_restores_backup_and_cleans_empty_dirs(engine, tmp_path):
     engine.uninstall("A")
     assert cfg.read_text() == "original"
     assert not (engine.game_root / "BepInEx/plugins/A").exists()
-    assert "A" not in load_manifest()
+    assert "A" not in load_manifest("valheim")
 
 
 def test_uninstall_removes_disabled_dll(engine, tmp_path, monkeypatch):
@@ -221,7 +221,7 @@ def test_uninstall_removes_disabled_dll(engine, tmp_path, monkeypatch):
     engine.disable_mod("F")
     engine.uninstall("F")
     assert not (engine.plugins_dir / "F.dll.disabled").exists()
-    assert "F" not in load_manifest()
+    assert "F" not in load_manifest("valheim")
 
 
 def test_uninstall_untracked_dll_and_unknown(engine):

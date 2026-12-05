@@ -105,7 +105,7 @@ def replace_mod(window, engine, mod_name: str, archive: Path, nexus_meta: dict |
     not linger. If installing the new version fails, the old version is put
     back from its cached archive (when there is one) and the error re-raised.
     """
-    old_entry = load_manifest().get(mod_name) or {}
+    old_entry = load_manifest(engine.game_slug).get(mod_name) or {}
     old_archive = old_entry.get("archive_cache") or old_entry.get("archive")
     staging_kwargs = {"staging": True} if engine.supports_staging else {}
 
@@ -153,7 +153,7 @@ def _enrich_from_md5(window, path: Path, mod_name: str) -> None:
     if not result:
         return
 
-    manifest = load_manifest()
+    manifest = load_manifest(engine.game_slug)
     entry = manifest.get(mod_name)
     if entry is None:
         return
@@ -167,7 +167,7 @@ def _enrich_from_md5(window, path: Path, mod_name: str) -> None:
         "version": result.get("version"),
         "url": result.get("url"),
     }
-    save_manifest(manifest)
+    save_manifest(manifest, engine.game_slug)
     _glib().idle_add(window._refresh_mods)
 
 

@@ -294,22 +294,23 @@ class TestManifestPathResolution:
     def test_load_resolves_double_slash_paths(self, fake_manifest_path, tmp_path):
         ugly = str(tmp_path) + "//mod.esp"
         fake_manifest_path.write_text(json.dumps({"Mod": {"files": [ugly]}}))
-        manifest = load_manifest()
+        manifest = load_manifest("any")
         stored = manifest["Mod"]["files"][0]
         assert "//" not in stored
 
     def test_load_rewrites_manifest_when_paths_changed(self, fake_manifest_path, tmp_path):
         ugly = str(tmp_path) + "//mod.esp"
         fake_manifest_path.write_text(json.dumps({"Mod": {"files": [ugly]}}))
-        load_manifest()
+        load_manifest("any")
         on_disk = json.loads(fake_manifest_path.read_text())
-        assert "//" not in on_disk["Mod"]["files"][0]
+        assert "//" not in on_disk["unassigned"]["Mod"]["files"][0]
 
     def test_load_does_not_rewrite_when_paths_already_clean(self, fake_manifest_path, tmp_path):
         clean = str(tmp_path / "mod.esp")
-        fake_manifest_path.write_text(json.dumps({"Mod": {"files": [clean]}}))
+        fake_manifest_path.write_text(json.dumps(
+            {"format": 2, "games": {"g": {"Mod": {"files": [clean]}}}, "unassigned": {}}))
         mtime_before = fake_manifest_path.stat().st_mtime
-        load_manifest()
+        load_manifest("g")
         assert fake_manifest_path.stat().st_mtime == mtime_before
 
 
@@ -399,22 +400,23 @@ class TestDetectAndInstall:
 
 class TestManifest:
     def test_load_manifest_returns_empty_dict_when_no_file(self, fake_manifest_path):
-        assert load_manifest() == {}
+        assert load_manifest("starfield") == {}
 
     def test_save_and_load_roundtrip(self, fake_manifest_path):
         data = {"MyMod": {"files": ["/game/Data/mod.esp"], "game": "starfield"}}
-        save_manifest(data)
-        assert load_manifest() == data
+        save_manifest(data, "starfield")
+        assert load_manifest("starfield") == data
+        assert load_manifest("skyrimse") == {}
 
     def test_save_creates_parent_dirs(self, tmp_path, monkeypatch):
         deep_path = tmp_path / "a" / "b" / "c" / "manifest.json"
         monkeypatch.setattr(installer, "MANIFEST_PATH", deep_path)
-        save_manifest({"mod": {"files": []}})
+        save_manifest({"mod": {"files": []}}, "g")
         assert deep_path.exists()
 
     def test_load_manifest_parses_json(self, fake_manifest_path):
         fake_manifest_path.write_text(json.dumps({"A": {"files": []}}))
-        result = load_manifest()
+        result = load_manifest("any")
         assert result == {"A": {"files": []}}
 
     def test_record_install_adds_entry(self, fake_manifest_path, tmp_path):
@@ -424,7 +426,7 @@ class TestManifest:
 
         record_install("MyMod", archive, files, game_slug="starfield")
 
-        manifest = load_manifest()
+        manifest = load_manifest("starfield")
         assert "MyMod" in manifest
         assert manifest["MyMod"]["game"] == "starfield"
         assert str(files[0].resolve()) in manifest["MyMod"]["files"]
@@ -434,7 +436,7 @@ class TestManifest:
         archive.write_bytes(b"x")
         unresolved = tmp_path / "subdir" / ".." / "mod.esp"
         record_install("MyMod", archive, [unresolved], game_slug="test")
-        manifest = load_manifest()
+        manifest = load_manifest("test")
         stored = manifest["MyMod"]["files"][0]
         assert ".." not in stored
         assert stored == str(unresolved.resolve())
@@ -446,27 +448,27 @@ class TestManifest:
 
         record_install("MyMod", archive, [], nexus_meta=meta)
 
-        manifest = load_manifest()
+        manifest = load_manifest(None)
         assert manifest["MyMod"]["nexus"] == meta
 
     def test_remove_from_manifest_returns_entry(self, fake_manifest_path):
-        save_manifest({"MyMod": {"files": ["/x"], "game": "test"}})
-        entry = remove_from_manifest("MyMod")
+        save_manifest({"MyMod": {"files": ["/x"], "game": "test"}}, "test")
+        entry = remove_from_manifest("MyMod", "test")
         assert entry["game"] == "test"
-        assert "MyMod" not in load_manifest()
+        assert "MyMod" not in load_manifest("test")
 
     def test_remove_nonexistent_returns_empty(self, fake_manifest_path):
-        save_manifest({})
-        result = remove_from_manifest("GhostMod")
+        save_manifest({}, "test")
+        result = remove_from_manifest("GhostMod", "test")
         assert result == {}
 
     def test_remove_does_not_touch_other_mods(self, fake_manifest_path):
         save_manifest({
             "ModA": {"files": [], "game": "test"},
             "ModB": {"files": [], "game": "test"},
-        })
-        remove_from_manifest("ModA")
-        assert "ModB" in load_manifest()
+        }, "test")
+        remove_from_manifest("ModA", "test")
+        assert "ModB" in load_manifest("test")
 
 
 # ── Migration ─────────────────────────────────────────────────────────────────
@@ -495,11 +497,11 @@ class TestMigration:
 
         monkeypatch.setattr(installer, "_migrate_legacy_manifest", patched_migrate)
 
-        load_manifest()
+        load_manifest("g")
 
         assert new_path.exists()
         assert not legacy.exists()
-        assert json.loads(new_path.read_text()) == {"OldMod": {"files": []}}
+        assert json.loads(new_path.read_text())["unassigned"] == {"OldMod": {"files": []}}
 
     def test_migration_flag_prevents_double_run(self, fake_manifest_path, monkeypatch):
         call_count = 0
@@ -510,18 +512,18 @@ class TestMigration:
 
         monkeypatch.setattr(installer, "_migrate_legacy_manifest", counting_migrate)
 
-        load_manifest()
-        load_manifest()
-        load_manifest()
+        load_manifest("g")
+        load_manifest("g")
+        load_manifest("g")
 
         assert call_count == 3  # called each time; guard is inside the function itself
 
     def test_migration_guard_runs_once_per_process(self, fake_manifest_path):
         installer._migration_done = False
-        load_manifest()
+        load_manifest("g")
         assert installer._migration_done is True
         # Second call must not reset flag
-        load_manifest()
+        load_manifest("g")
         assert installer._migration_done is True
 
     def test_no_migration_when_new_path_already_exists(self, tmp_path, monkeypatch):
@@ -533,8 +535,8 @@ class TestMigration:
         monkeypatch.setattr(installer, "MANIFEST_PATH", new_path)
 
         # Even if legacy exists, new path wins — no overwrite
-        load_manifest()
-        assert json.loads(new_path.read_text()) == {"ExistingMod": {}}
+        load_manifest("g")
+        assert json.loads(new_path.read_text())["unassigned"] == {"ExistingMod": {}}
 
 
 # ── install_fomod_files ───────────────────────────────────────────────────────

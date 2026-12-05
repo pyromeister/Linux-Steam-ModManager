@@ -121,7 +121,9 @@ class BethesdaEngine(BaseEngine):
 
             if fomod_files is not None:
                 if not force:
-                    conflicts = check_conflicts_fomod(fomod_files, self.paths.data_dir, load_manifest(), name)
+                    conflicts = check_conflicts_fomod(
+                        fomod_files, self.paths.data_dir, load_manifest(self.game_slug), name
+                    )
                     if conflicts:
                         raise ConflictError(conflicts)
                 archive_cache = cache_archive(archive_path, game_slug)
@@ -130,7 +132,7 @@ class BethesdaEngine(BaseEngine):
                 staging_used = False
             elif staging:
                 if not force:
-                    conflicts = check_conflicts(tmp, self.paths.data_dir, load_manifest(), name)
+                    conflicts = check_conflicts(tmp, self.paths.data_dir, load_manifest(self.game_slug), name)
                     if conflicts:
                         raise ConflictError(conflicts)
                 archive_cache = cache_archive(archive_path, game_slug)
@@ -141,7 +143,7 @@ class BethesdaEngine(BaseEngine):
                 staging_used = True
             else:
                 if not force:
-                    conflicts = check_conflicts(tmp, self.paths.data_dir, load_manifest(), name)
+                    conflicts = check_conflicts(tmp, self.paths.data_dir, load_manifest(self.game_slug), name)
                     if conflicts:
                         raise ConflictError(conflicts)
                 archive_cache = cache_archive(archive_path, game_slug)
@@ -184,7 +186,7 @@ class BethesdaEngine(BaseEngine):
     # ── Uninstall ────────────────────────────────────────────────────────────
 
     def uninstall(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name)
+        entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             # Untracked DLL in se_plugins_dir
             if self.paths.se_plugins_dir:
@@ -250,14 +252,14 @@ class BethesdaEngine(BaseEngine):
             logger.warning("Partial uninstall of %s — %d file(s) not removed: %s",
                            mod_name, len(failed), failed)
         else:
-            remove_from_manifest(mod_name)
+            remove_from_manifest(mod_name, self.game_slug)
             logger.info(f"✓ Uninstalled: {mod_name}")
 
     # ── List ─────────────────────────────────────────────────────────────────
 
     def list_mods(self) -> list[dict]:
         game_slug = self.profile.get("slug")
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         plugin_lookup = {p.name: p for p in PluginsFile.read(self.paths.plugins_txt).plugins}
         result = []
         tracked_se_dlls: set[str] = set()
@@ -324,19 +326,19 @@ class BethesdaEngine(BaseEngine):
     # ── Activation ───────────────────────────────────────────────────────────
 
     def enable_mod(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name, {})
+        entry = load_manifest(self.game_slug).get(mod_name, {})
         if entry.get("staged"):
             deploy_mod(self.profile.get("slug"), mod_name, self.paths.data_dir)
         self._set_mod_active(mod_name, True)
 
     def disable_mod(self, mod_name: str) -> None:
-        entry = load_manifest().get(mod_name, {})
+        entry = load_manifest(self.game_slug).get(mod_name, {})
         if entry.get("staged"):
             undeploy_mod(self.profile.get("slug"), mod_name, self.paths.data_dir)
         self._set_mod_active(mod_name, False)
 
     def _set_mod_active(self, mod_name: str, active: bool) -> None:
-        manifest = load_manifest()
+        manifest = load_manifest(self.game_slug)
         pf = PluginsFile.read(self.paths.plugins_txt)
         if mod_name not in manifest:
             # Unmanaged plugin: mod_name IS the plugin filename

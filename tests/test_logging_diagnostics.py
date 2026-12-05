@@ -138,11 +138,11 @@ def test_export_contains_logs_sysinfo_and_mods_without_secrets(app_dirs, root_lo
     assert "config.json" not in names
     assert "Nexus API key set: yes" in sysinfo
     assert "LSMM version:" in sysinfo
-    assert mods["SkyUI"]["nexus"]["mod_id"] == 12604
+    assert mods["games"]["skyrim_se"]["SkyUI"]["nexus"]["mod_id"] == 12604
 
 
 def test_export_works_without_log_file_or_manifest(app_dirs, tmp_path):
     out = diagnostics.export_logs(tmp_path / "logs.zip")
     with zipfile.ZipFile(out) as z:
         assert "sysinfo.txt" in z.namelist()
-        assert json.loads(z.read("installed_mods.json")) == {}
+        assert json.loads(z.read("installed_mods.json")) == {"format": 2, "games": {}, "unassigned": {}}

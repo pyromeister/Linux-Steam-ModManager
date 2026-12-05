@@ -6,6 +6,7 @@ Caches mod archives and backs up overwritten files for safe restore.
 """
 
 import json
+import os
 import logging
 import shutil
 import subprocess
@@ -444,20 +445,104 @@ def _resolve_manifest_paths(manifest: dict) -> tuple[dict, bool]:
     return manifest, changed
 
 
-def load_manifest() -> dict:
+MANIFEST_FORMAT = 2
+UNASSIGNED = "unassigned"
+
+
+def _empty_raw() -> dict:
+    return {"format": MANIFEST_FORMAT, "games": {}, UNASSIGNED: {}}
+
+
+def _migrate_flat_manifest(flat: dict) -> dict:
+    """Turn the legacy ``{mod_name: entry}`` map into the per-game format (#79).
+
+    Entries are grouped by their ``game`` field. Entries without one (very old
+    installs) go to ``unassigned``; every game still sees them, as before.
+    Nothing is dropped: the caller keeps a copy of the old file.
+    """
+    raw = _empty_raw()
+    for name, entry in flat.items():
+        game = entry.get("game") if isinstance(entry, dict) else None
+        if game:
+            raw["games"].setdefault(game, {})[name] = entry
+        else:
+            raw[UNASSIGNED][name] = entry
+    return raw
+
+
+def _write_raw(raw: dict) -> None:
+    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MANIFEST_PATH.with_name(MANIFEST_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(raw, indent=2))
+    os.replace(tmp, MANIFEST_PATH)
+
+
+def load_raw_manifest() -> dict:
+    """The whole manifest file in the per-game format, migrating if needed."""
     _migrate_legacy_manifest()
     if not MANIFEST_PATH.exists():
-        return {}
-    manifest = json.loads(MANIFEST_PATH.read_text())
-    manifest, changed = _resolve_manifest_paths(manifest)
-    if changed:
-        save_manifest(manifest)
-    return manifest
+        return _empty_raw()
+    data = json.loads(MANIFEST_PATH.read_text())
+    if data.get("format") == MANIFEST_FORMAT:
+        data.setdefault("games", {})
+        data.setdefault(UNASSIGNED, {})
+        changed = _resolve_manifest_paths(data[UNASSIGNED])[1]
+        for game in data["games"].values():
+            changed = _resolve_manifest_paths(game)[1] or changed
+        if changed:
+            _write_raw(data)
+        return data
+    _resolve_manifest_paths(data)
+    raw = _migrate_flat_manifest(data)
+    backup = MANIFEST_PATH.with_name(MANIFEST_PATH.name + ".v1.bak")
+    if not backup.exists():
+        shutil.copy2(MANIFEST_PATH, backup)
+    _write_raw(raw)
+    logger.info("Migrated %s to the per-game format (%d entries); old file kept as %s",
+                MANIFEST_PATH.name, len(data), backup.name)
+    return raw
 
 
-def save_manifest(manifest: dict) -> None:
-    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2))
+def load_manifest(game_slug: str | None) -> dict:
+    """Installed mods of one game: ``{mod_name: entry}``.
+
+    Unassigned legacy entries are included for every game, as they were
+    before the manifest was split per game. With game_slug None only the
+    unassigned entries are returned.
+    """
+    raw = load_raw_manifest()
+    unassigned = raw[UNASSIGNED]
+    if game_slug is None:
+        return dict(unassigned)
+    return {**unassigned, **raw["games"].get(game_slug, {})}
+
+
+def save_manifest(manifest: dict, game_slug: str | None) -> None:
+    """Store the installed mods of one game (as returned by load_manifest).
+
+    Unassigned entries that come back unchanged stay unassigned; changed ones
+    now belong to this game; ones missing from ``manifest`` were removed.
+    """
+    raw = load_raw_manifest()
+    if game_slug is None:
+        raw[UNASSIGNED] = dict(manifest)
+        _write_raw(raw)
+        return
+    unassigned = raw[UNASSIGNED]
+    own = raw["games"].get(game_slug, {})
+    game: dict = {}
+    for name, entry in manifest.items():
+        if name in unassigned and name not in own and unassigned[name] == entry:
+            continue
+        game[name] = entry
+        unassigned.pop(name, None)
+    for name in [n for n in unassigned if n not in manifest]:
+        del unassigned[name]
+    if game:
+        raw["games"][game_slug] = game
+    else:
+        raw["games"].pop(game_slug, None)
+    _write_raw(raw)
 
 
 def record_install(
@@ -471,7 +556,7 @@ def record_install(
     staged: bool = False,
     staging_path: Path | None = None,
 ) -> None:
-    manifest = load_manifest()
+    manifest = load_manifest(game_slug)
     entry: dict = {
         "archive": str(archive),
         "archive_cache": str(archive_cache) if archive_cache else None,
@@ -485,16 +570,16 @@ def record_install(
         entry["staged"] = True
         entry["staging_path"] = str(staging_path) if staging_path else None
     manifest[mod_name] = entry
-    save_manifest(manifest)
+    save_manifest(manifest, game_slug)
     logger.debug("Recorded install: mod=%s game=%s files=%d", mod_name, game_slug, len(installed_files))
 
 
-def remove_from_manifest(mod_name: str) -> dict:
+def remove_from_manifest(mod_name: str, game_slug: str | None) -> dict:
     """Remove mod from manifest. Returns the removed entry dict (or {})."""
-    manifest = load_manifest()
+    manifest = load_manifest(game_slug)
     entry = manifest.pop(mod_name, None)
     if entry:
-        save_manifest(manifest)
+        save_manifest(manifest, game_slug)
         return entry
     return {}
 

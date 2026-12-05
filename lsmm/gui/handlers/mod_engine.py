@@ -221,7 +221,7 @@ def refresh_mod_engine_tab(win):
         win._engine_sub_label.set_text(f"{game_name} · {fw}")
         win._se_group.set_title(fw)
         installed = win.engine.is_framework_installed()
-        ver = load_manifest().get(fw, {}).get("nexus", {}).get("version") or ""
+        ver = load_manifest(win.engine.game_slug).get(fw, {}).get("nexus", {}).get("version") or ""
         win._se_version_row.set_title("Version")
         win._se_version_row.set_visible(True)
         github_repo = fw_cfg.get("github_repo")

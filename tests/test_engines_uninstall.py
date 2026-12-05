@@ -84,7 +84,7 @@ def test_bepinex_manifest_preserved_on_delete_failure(tmp_path, fake_manifest, m
     plugin_file.write_bytes(b"dll")
 
     record_install("MyMod", plugin_file, [plugin_file], game_slug=None)
-    assert "MyMod" in load_manifest()
+    assert "MyMod" in load_manifest(None)
 
     with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
         try:
@@ -92,7 +92,7 @@ def test_bepinex_manifest_preserved_on_delete_failure(tmp_path, fake_manifest, m
         except Exception:
             pass  # may propagate — what matters is manifest state
 
-    assert "MyMod" in load_manifest(), "manifest entry must survive a failed delete"
+    assert "MyMod" in load_manifest(None), "manifest entry must survive a failed delete"
 
 
 # ── Manifest preserved on delete failure (ModFolder) ─────────────────────────
@@ -104,7 +104,7 @@ def test_modfolder_manifest_preserved_on_delete_failure(tmp_path, fake_manifest,
     mod_file.write_bytes(b"xml")
 
     record_install("MyMod", mod_file, [mod_file], game_slug=None)
-    assert "MyMod" in load_manifest()
+    assert "MyMod" in load_manifest(None)
 
     with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
         try:
@@ -112,7 +112,7 @@ def test_modfolder_manifest_preserved_on_delete_failure(tmp_path, fake_manifest,
         except Exception:
             pass
 
-    assert "MyMod" in load_manifest(), "manifest entry must survive a failed delete"
+    assert "MyMod" in load_manifest(None), "manifest entry must survive a failed delete"
 
 
 # ── Manifest removed on full success (BepInEx) ───────────────────────────────
@@ -126,7 +126,7 @@ def test_bepinex_manifest_removed_on_success(tmp_path, fake_manifest, monkeypatc
     record_install("MyMod", plugin_file, [plugin_file], game_slug=None)
     engine.uninstall("MyMod")
 
-    assert "MyMod" not in load_manifest()
+    assert "MyMod" not in load_manifest(None)
 
 
 # ── Nested empty parent dirs cleaned up (BepInEx) ────────────────────────────

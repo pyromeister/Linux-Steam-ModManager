@@ -79,7 +79,7 @@ def export_logs(dest: Path, activity: list[str] | None = None) -> Path:
         z.writestr("session.log", _clean("\n".join(RECENT.lines()) + "\n"))
         z.writestr("sysinfo.txt", system_info())
         try:
-            manifest = installer.load_manifest()
+            manifest = installer.load_raw_manifest()
         except Exception as e:
             manifest = {"error": f"could not read manifest: {e}"}
         z.writestr("installed_mods.json", _clean(json.dumps(manifest, indent=2)))

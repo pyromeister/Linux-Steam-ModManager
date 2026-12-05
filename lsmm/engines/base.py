@@ -18,6 +18,11 @@ class BaseEngine(ABC):
         self.profile = game_profile
 
     @property
+    def game_slug(self) -> str | None:
+        """The game's slug: the key of this game's mods in the manifest (#79)."""
+        return (self.profile or {}).get("slug")
+
+    @property
     def framework_config(self) -> dict:
         """Return the framework-specific profile config dict (e.g. bepinex/smapi block)."""
         return {}
