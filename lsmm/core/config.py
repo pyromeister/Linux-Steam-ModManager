@@ -200,10 +200,15 @@ def find_library_for_app(app_id: str | int) -> Path | None:
 
 def set_steam_launch_option(steam_root: Path, app_id: str | int, option: str) -> bool:
     """Write LaunchOptions for app_id into every localconfig.vdf under steam_root/userdata/.
-    Returns True if at least one file was updated."""
+    Returns True if at least one file was updated.
+
+    option is the plain launch option (e.g. '"/path/run_bepinex.sh" %command%');
+    quotes and backslashes are escaped for the KeyValues format here.
+    """
     userdata = steam_root / "userdata"
     if not userdata.exists():
         return False
+    option = option.replace("\\", "\\\\").replace('"', '\\"')
     updated = False
     for lc in userdata.glob("*/config/localconfig.vdf"):
         try:

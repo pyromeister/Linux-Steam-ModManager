@@ -16,7 +16,7 @@ Run these for every pull request and every push to `main`:
 ```bash
 flake8 . --count --max-line-length=120 --exclude=__pycache__,.git
 pytest -m "not gui and not integration and not network and not manual" -q
-pytest --cov=lsmm --cov-report=term-missing --cov-fail-under=21 tests/
+pytest --cov=lsmm --cov-report=term-missing --cov-fail-under=40 tests/
 ```
 
 The coverage threshold is intentionally low for now because the repository
