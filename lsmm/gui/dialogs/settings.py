@@ -3,6 +3,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from lsmm.core.desktop import open_uri
 from lsmm.core.config import (
     get_nexus_api_key, save_nexus_api_key,
     get_steam_root, get_steam_candidates, save_steam_root,
@@ -91,9 +92,7 @@ def _populate_settings_page(page, window, dialog=None):
     link_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
 
     def _open_nexus(_row, *_):
-        Gtk.UriLauncher.new(
-            "https://www.nexusmods.com/users/myaccount?tab=api"
-        ).launch(window, None, None, None)
+        open_uri("https://www.nexusmods.com/users/myaccount?tab=api")
 
     link_row.connect("activated", _open_nexus)
     nexus_group.add(link_row)

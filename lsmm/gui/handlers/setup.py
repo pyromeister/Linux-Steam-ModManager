@@ -144,10 +144,8 @@ def handle_setup_se(win):
     if not se.get("github_repo"):
         download_page = se.get("download_page")
         if download_page:
-            import gi
-            gi.require_version("Gtk", "4.0")
-            from gi.repository import Gtk
-            Gtk.UriLauncher.new(download_page).launch(win, None, None, None)
+            from lsmm.core.desktop import open_uri
+            open_uri(download_page)
             win._toast(f"Opening {se_name} download page…")
         else:
             game_root = str(getattr(paths, "game_root", "the game folder"))

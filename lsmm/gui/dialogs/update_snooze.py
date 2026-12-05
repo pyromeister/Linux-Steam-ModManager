@@ -3,6 +3,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from lsmm.core.desktop import open_uri
 from lsmm.core.config import set_update_snooze
 from lsmm.core.selfupdate import package_update_hint
 
@@ -16,7 +17,7 @@ def show_update_snooze_dialog(window, tag: str, release_url: str):
     )
 
     def _open_release(_btn):
-        Gtk.UriLauncher.new(release_url).launch(window, None, None, None)
+        open_uri(release_url)
         dialog.close()
 
     update_btn = Gtk.Button(label="Update Now")
@@ -32,7 +33,7 @@ def show_update_snooze_dialog(window, tag: str, release_url: str):
 
     def _on_response(_d, response):
         if response == "now":
-            Gtk.UriLauncher.new(release_url).launch(window, None, None, None)
+            open_uri(release_url)
         elif response == "day":
             set_update_snooze(1, tag)
         elif response == "week":
