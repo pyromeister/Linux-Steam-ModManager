@@ -311,12 +311,21 @@ def install_files(
     dest_root: Path,
     game_slug: str | None = None,
     mod_name: str = "unknown",
+    bethesda_rules: bool = True,
 ) -> tuple[list[Path], dict[str, str]]:
     """
-    Copy files from src_root into dest_root, normalizing directory casing.
+    Copy files from src_root into dest_root.
     Returns (installed_files, backups) where backups maps dest→backup_path.
+
+    bethesda_rules applies the Bethesda Data/ conventions: the directory
+    casing map (CANONICAL_DIR_NAMES) and skipping images/readmes, which are
+    never game assets there. Engines for other games must pass False: the map
+    would turn BepInEx/plugins into BepInEx/Plugins (never loaded on a
+    case-sensitive filesystem), and PNGs are real assets for e.g. Stardew
+    Content Patcher mods.
     """
-    _normalize_tree(src_root)
+    if bethesda_rules:
+        _normalize_tree(src_root)
     installed: list[Path] = []
     backups: dict[str, str] = {}
 
@@ -329,7 +338,7 @@ def install_files(
         rel = src_file.relative_to(src_root)
         dst = dest_root / rel
 
-        if _should_skip(src_file):
+        if bethesda_rules and _should_skip(src_file):
             logger.debug("Skipped: %s", rel)
             continue
 

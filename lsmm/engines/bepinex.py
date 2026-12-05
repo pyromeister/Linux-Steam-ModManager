@@ -235,7 +235,7 @@ class BepInExEngine(BaseEngine):
                 self.plugins_dir.mkdir(parents=True, exist_ok=True)
 
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest_root, game_slug, name)
+                installed, backups = install_files(src_root, dest_root, game_slug, name, bethesda_rules=False)
                 record_install(name, archive_path, installed, game_slug=game_slug,
                                archive_cache=archive_cache, backups=backups,
                                nexus_meta=nexus_meta)
@@ -270,7 +270,9 @@ class BepInExEngine(BaseEngine):
                                    archive_cache=archive_cache, nexus_meta=nexus_meta)
                 else:
                     logger.info("Installing files...")
-                    installed, backups = install_files(src_root, self.plugins_dir, game_slug, name)
+                    installed, backups = install_files(
+                        src_root, self.plugins_dir, game_slug, name, bethesda_rules=False
+                    )
                     record_install(name, archive_path, installed, game_slug=game_slug,
                                    archive_cache=archive_cache, backups=backups,
                                    nexus_meta=nexus_meta)
@@ -403,6 +405,12 @@ class BepInExEngine(BaseEngine):
             for dll in sorted(self.plugins_dir.glob(f"*{DLL_EXT}")):
                 if dll.name not in tracked_dll_names:
                     result.append({"name": dll.stem, "active": True, "plugins": [], "kind": "se_plugin"})
+            # ...and untracked DLLs the user disabled, so they can be re-enabled
+            for disabled in sorted(self.plugins_dir.glob(f"*{DLL_EXT}.disabled")):
+                dll_name = disabled.name[: -len(".disabled")]
+                if dll_name not in tracked_dll_names and not (self.plugins_dir / dll_name).exists():
+                    result.append({"name": Path(dll_name).stem, "active": False, "plugins": [],
+                                   "kind": "se_plugin"})
 
         return result
 
@@ -422,7 +430,7 @@ class BepInExEngine(BaseEngine):
                 disabled.rename(self.plugins_dir / f"{mod_name}{DLL_EXT}")
             return
         for f_str in manifest[mod_name].get("files", []):
-            if f_str.endswith(DLL_EXT):
+            if Path(f_str).suffix.lower() == DLL_EXT:
                 disabled = Path(f_str + ".disabled")
                 if disabled.exists():
                     disabled.rename(Path(f_str))

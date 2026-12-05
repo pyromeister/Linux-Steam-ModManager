@@ -273,7 +273,7 @@ class ModFolderEngine(BaseEngine):
             else:
                 dest = self.mods_dir / name
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest, game_slug, name)
+                installed, backups = install_files(src_root, dest, game_slug, name, bethesda_rules=False)
                 record_install(
                     name, archive_path, installed,
                     game_slug=game_slug, archive_cache=archive_cache,
@@ -314,6 +314,14 @@ class ModFolderEngine(BaseEngine):
             remove_from_manifest(mod_name)
             logger.info(f"✓ Uninstalled: {mod_name}")
             return
+
+        # A disabled copy-mode mod lives in "<top>.disabled"; restore the
+        # name first so the manifest paths match what is on disk.
+        top = self._mod_top_dir(entry.get("files", []))
+        if top is not None and not top.exists():
+            disabled_top = Path(str(top) + ".disabled")
+            if disabled_top.is_dir():
+                disabled_top.rename(top)
 
         failed: list[str] = []
         backups = entry.get("backups", {})
