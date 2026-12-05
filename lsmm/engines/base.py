@@ -91,17 +91,22 @@ class BaseEngine(ABC):
     def disable_mod(self, mod_name: str) -> None:
         raise NotImplementedError
 
-    def set_mods_active(self, mod_names: list[str], active: bool) -> dict[str, Exception]:
+    def set_mods_active(
+        self, mod_names: list[str], active: bool, on_progress=None,
+    ) -> dict[str, Exception]:
         """Enable or disable several mods; one failure does not stop the rest.
 
         Returns the mods that failed, mapped to their error. Engines override
         this when a batch can be done more cheaply than mod by mod.
+        ``on_progress(done, total)`` is called after each mod.
         """
         failures: dict[str, Exception] = {}
         toggle = self.enable_mod if active else self.disable_mod
-        for name in mod_names:
+        for index, name in enumerate(mod_names, 1):
             try:
                 toggle(name)
             except Exception as error:  # noqa: BLE001 - reported per mod
                 failures[name] = error
+            if on_progress:
+                on_progress(index, len(mod_names))
         return failures

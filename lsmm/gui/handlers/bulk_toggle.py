@@ -40,6 +40,11 @@ def update_bulk_toggle_sensitivity(win) -> None:
     win.disable_all_btn.set_sensitive(ok)
 
 
+def _set_running_label(win, active: bool, text: str | None) -> None:
+    btn = win.enable_all_btn if active else win.disable_all_btn
+    btn.set_label(text or ("Enable All" if active else "Disable All"))
+
+
 def on_set_all(win, active: bool) -> None:
     engine = win.engine
     if not engine or not getattr(engine, "has_activation_toggle", False):
@@ -48,12 +53,26 @@ def on_set_all(win, active: bool) -> None:
         return
     query = win.mods_search.get_text() if getattr(win, "mods_search", None) else ""
     slug = win._game_slug
+    verb = "Enabling" if active else "Disabling"
     win._bulk_toggle_running = True
     update_bulk_toggle_sensitivity(win)
-    win._toast("Enabling all mods…" if active else "Disabling all mods…")
+    _set_running_label(win, active, f"{verb}…")
+    win._progress_start_pulse()
+
+    def _progress(done, total):
+        if done >= total:
+            text = "Finishing…"
+        else:
+            text = f"{verb} {done}/{total}…"
+        _set_running_label(win, active, text)
+        if total:
+            win._progress_set(done / total)
+        return False
 
     def _done(result):
         win._bulk_toggle_running = False
+        _set_running_label(win, active, None)
+        win._progress_done()
         update_bulk_toggle_sensitivity(win)
         if win._game_slug == slug:
             win._refresh_mods()
@@ -64,7 +83,10 @@ def on_set_all(win, active: bool) -> None:
 
     def _run():
         try:
-            result = set_all_mods_active(engine, active, query)
+            result = set_all_mods_active(
+                engine, active, query,
+                on_progress=lambda d, t: GLib.idle_add(_progress, d, t),
+            )
         except Exception as error:  # noqa: BLE001 - e.g. list_mods failed
             from lsmm.core.bulk_toggle import BulkToggleResult
             result = BulkToggleResult(active=active, failed={"mod list": error})

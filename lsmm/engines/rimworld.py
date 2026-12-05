@@ -334,7 +334,9 @@ class RimWorldEngine(BaseEngine):
             self._deactivate_package(pkg_id)
             logger.info(f"✓ disabled: {mod_name}")
 
-    def set_mods_active(self, mod_names: list[str], active: bool) -> dict[str, Exception]:
+    def set_mods_active(
+        self, mod_names: list[str], active: bool, on_progress=None,
+    ) -> dict[str, Exception]:
         """Toggle several mods with one read and one write of ModsConfig.xml.
 
         When enabling, Harmony goes in front of the newly added mods, since
@@ -373,6 +375,8 @@ class RimWorldEngine(BaseEngine):
                 failures.setdefault(name, error)
             return failures
         logger.info(f"✓ {'enabled' if active else 'disabled'}: {len(ids)} mods")
+        if on_progress:
+            on_progress(len(mod_names), len(mod_names))
         return failures
 
     def _package_id_for(self, mod_name: str) -> str | None:
