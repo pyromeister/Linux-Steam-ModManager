@@ -22,7 +22,7 @@ from pathlib import Path
 
 from lsmm.core import config, installer
 from lsmm.core.logsetup import RECENT, redact
-from lsmm.core.version import APP_VERSION
+from lsmm.core.version import APP_VERSION_DISPLAY
 
 
 def _home_relative(text: str) -> str:
@@ -51,7 +51,7 @@ def system_info() -> str:
     except Exception as e:  # diagnostics must never fail on this
         steam_root = f"error: {e}"
     lines = [
-        f"LSMM version: {APP_VERSION}",
+        f"LSMM version: {APP_VERSION_DISPLAY}",
         f"Exported: {_dt.datetime.now().isoformat(timespec='seconds')}",
         f"Python: {sys.version.split()[0]} ({platform.python_implementation()})",
         f"Platform: {platform.platform()}",

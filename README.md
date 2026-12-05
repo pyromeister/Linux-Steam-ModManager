@@ -125,6 +125,14 @@ If a dependency is missing, the scripts say which one and how to install it.
 `pip install ".[gui]"` additionally installs PyGObject from PyPI; only use it
 if your distribution does not package PyGObject.
 
+**Updating a git checkout.** No manual `git pull` needed: on launch (and with
+*Settings → App Updates → Check Now*) LSMM looks for new commits on your branch
+and offers **Update & Restart**. It only fast-forwards, reinstalls the Python
+dependencies when they changed (inside a venv; otherwise it shows the `pip`
+command), and stops with an explanation if you have uncommitted changes or
+local commits. From a terminal: `python3 modlauncher.py self-update`
+(`--check` only looks). Flatpak installs update with `flatpak update`.
+
 Optional tools, used when present:
 
 | Tool | Used for |

@@ -5,7 +5,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-from lsmm.core.version import APP_VERSION
+from lsmm.core.version import APP_VERSION_DISPLAY
 
 
 def build_help_panel(win) -> Gtk.ScrolledWindow:
@@ -36,7 +36,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
     ver_box.set_halign(Gtk.Align.CENTER)
     ver_box.set_margin_bottom(12)
     ver_box.add_css_class("card")
-    ver_lbl = Gtk.Label(label=f"v{APP_VERSION}")
+    ver_lbl = Gtk.Label(label=f"v{APP_VERSION_DISPLAY}")
     ver_lbl.add_css_class("caption")
     ver_lbl.add_css_class("dim-label")
     ver_lbl.set_margin_top(3)
@@ -123,7 +123,7 @@ def _populate_help_page(page, win):
 
     app_row = Adw.ActionRow()
     app_row.set_title("Linux Steam ModManager")
-    app_row.set_subtitle(f"Version {APP_VERSION} · Mod manager for Steam games on Linux and Steam Deck")
+    app_row.set_subtitle(f"Version {APP_VERSION_DISPLAY} · Mod manager for Steam games on Linux and Steam Deck")
     about_group.add(app_row)
 
     for label, url in [

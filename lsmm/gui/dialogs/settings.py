@@ -8,7 +8,7 @@ from lsmm.core.config import (
     get_steam_root, get_steam_candidates, save_steam_root,
     get_check_updates_on_launch, save_check_updates_on_launch,
 )
-from lsmm.core.version import APP_VERSION
+from lsmm.core.version import APP_VERSION_DISPLAY
 
 
 def build_settings_panel(window) -> Adw.PreferencesPage:
@@ -38,7 +38,7 @@ def _populate_settings_page(page, window, dialog=None):
 
     ver_row = Adw.ActionRow()
     ver_row.set_title("Version")
-    ver_row.set_subtitle(APP_VERSION)
+    ver_row.set_subtitle(APP_VERSION_DISPLAY)
     app_group.add(ver_row)
 
     launch_check_row = Adw.SwitchRow()
@@ -133,7 +133,12 @@ def _populate_settings_page(page, window, dialog=None):
 
     update_row = Adw.ActionRow()
     update_row.set_title("Check for updates")
-    update_row.set_subtitle("Check GitHub for a newer version of Linux Steam ModManager")
+    from lsmm.core import selfupdate
+    kind = selfupdate.install_kind()
+    update_row.set_subtitle(
+        "Running from a git checkout: fetch new changes and update with one click"
+        if kind == "git" else "Check GitHub for a newer version of Linux Steam ModManager"
+    )
     updates_group.add(update_row)
 
     check_btn = Gtk.Button(label="Check Now")
@@ -144,6 +149,13 @@ def _populate_settings_page(page, window, dialog=None):
         from lsmm.core.updater import check_for_update
         from lsmm.gui.dialogs.update_snooze import show_update_snooze_dialog
         from gi.repository import GLib
+
+        if kind == "git":
+            from lsmm.gui.dialogs.self_update import check_git_in_background
+            if dialog:
+                dialog.close()
+            check_git_in_background(window, manual=True)
+            return
 
         check_btn.set_sensitive(False)
         check_btn.set_label("Checking…")
