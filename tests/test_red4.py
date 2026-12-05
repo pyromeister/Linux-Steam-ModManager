@@ -1194,3 +1194,42 @@ def test_framework_check_path_points_into_lowercase_red4ext_folder(engine, dll):
 
 def test_framework_check_path_before_install_names_the_real_location(engine):
     assert engine.framework_check_path() == engine.game_root / "red4ext" / "RED4ext.dll"
+
+
+@pytest.fixture()
+def linked_engine(tmp_path, monkeypatch):
+    """Steam library reached through a symlink, like ~/.steam/steam -> ~/.local/share/Steam."""
+    real = tmp_path / "real-library"
+    real.mkdir()
+    link = tmp_path / "linked-library"
+    link.symlink_to(real)
+    monkeypatch.setattr("lsmm.engines.red4.find_library_for_app", lambda _: link)
+    monkeypatch.setattr("lsmm.core.staging.STAGING_ROOT", tmp_path / "staging")
+    monkeypatch.setattr(installer, "MANIFEST_PATH", tmp_path / "manifest.json")
+    monkeypatch.setattr(installer, "ARCHIVES_DIR", tmp_path / "archives")
+    monkeypatch.setattr(installer, "BACKUPS_DIR", tmp_path / "backups")
+    return RED4Engine({"slug": "cyberpunk_2077", "steam_app_id": "1091500",
+                       "install_subdir": "Cyberpunk 2077"})
+
+
+def test_red4ext_upgrade_and_uninstall_through_symlinked_library(linked_engine):
+    """Manifest paths are resolved; a symlinked library used to make upgrades fail."""
+    engine = linked_engine
+    _install_framework_release(engine, _framework_files("v1", **{"red4ext/dropped.txt": "x"}))
+    _install_framework_release(engine, _framework_files("v2"), version="v2")
+    assert (engine.game_root / "red4ext/red4ext.dll").read_text() == "core-v2"
+    assert not (engine.game_root / "red4ext/dropped.txt").exists()
+
+    engine.uninstall("RED4ext")
+    assert not (engine.game_root / "red4ext").exists()
+    assert "RED4ext" not in installer.load_manifest("cyberpunk_2077")
+
+
+def test_red4ext_uninstall_restores_backup_through_symlinked_library(linked_engine):
+    engine = linked_engine
+    proxy = engine.game_root / "bin/x64/version.dll"
+    proxy.parent.mkdir(parents=True)
+    proxy.write_text("user-original")
+    _install_framework_release(engine, _framework_files("v1"))
+    engine.uninstall("RED4ext")
+    assert proxy.read_text() == "user-original"

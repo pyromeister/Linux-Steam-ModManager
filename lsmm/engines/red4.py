@@ -361,9 +361,7 @@ class RED4Engine(BaseEngine):
                     if destination_key in new_owned:
                         continue
                     try:
-                        relative = old_destination.absolute().relative_to(
-                            self.game_root.absolute()
-                        )
+                        relative = self._game_relative(old_destination)
                     except ValueError as error:
                         raise RuntimeError(
                             f"Unsafe old framework path outside game root: {old_destination}"
@@ -462,6 +460,18 @@ class RED4Engine(BaseEngine):
         ):
             raise ValueError(f"Invalid mod name: {name!r}")
         return name
+
+    def _game_relative(self, path: Path) -> Path:
+        """Path relative to the game root, also when the manifest stored the resolved path.
+
+        Manifest paths are resolved, so a symlink in the Steam library path
+        (e.g. ~/.steam/steam -> ~/.local/share/Steam) makes them differ
+        lexically from ``game_root``. Raises ValueError outside the game root.
+        """
+        try:
+            return path.absolute().relative_to(self.game_root.absolute())
+        except ValueError:
+            return path.resolve(strict=False).relative_to(self.game_root.resolve(strict=False))
 
     def _safe_destination(self, relative: Path) -> Path:
         """Return a lexical game destination only when symlinks cannot escape it."""
@@ -714,12 +724,12 @@ class RED4Engine(BaseEngine):
                 backup = self._validated_backup(winner_backups[destination_key])
                 destination = Path(destination_key)
                 try:
-                    relative = destination.absolute().relative_to(self.game_root.absolute())
+                    relative = self._game_relative(destination)
                 except ValueError as error:
                     raise ValueError(
                         f"Unsafe backup destination outside game root: {destination}"
                     ) from error
-                self._safe_destination(relative)
+                destination = self._safe_destination(relative)
                 if str(destination.absolute()) in candidate_keys:
                     continue
                 if (destination.exists() or destination.is_symlink()) and not (
@@ -942,14 +952,12 @@ class RED4Engine(BaseEngine):
             for filename, backup_name in entry.get("backups", {}).items():
                 destination = Path(filename)
                 try:
-                    relative = destination.absolute().relative_to(
-                        self.game_root.absolute()
-                    )
+                    relative = self._game_relative(destination)
                 except ValueError as error:
                     raise ValueError(
                         f"Unsafe restore destination outside game root: {destination}"
                     ) from error
-                self._safe_destination(relative)
+                destination = self._safe_destination(relative)
                 backup = self._validated_backup(backup_name)
                 if (destination.exists() or destination.is_symlink()) and not (
                     was_active and self._is_own_deployment(game_slug, mod_name, relative)
@@ -1031,14 +1039,12 @@ class RED4Engine(BaseEngine):
                 installed_file = Path(filename)
                 root = self.game_root.resolve(strict=False)
                 try:
-                    relative = installed_file.absolute().relative_to(
-                        self.game_root.absolute()
-                    )
+                    relative = self._game_relative(installed_file)
                 except ValueError as error:
                     raise ValueError(
                         f"Unsafe installed path outside game root: {installed_file}"
                     ) from error
-                self._safe_destination(relative)
+                installed_file = self._safe_destination(relative)
                 installed_file.unlink(missing_ok=True)
                 backup_name = backups.get(str(installed_file.resolve(strict=False)))
                 if backup_name:
