@@ -1233,3 +1233,42 @@ def test_red4ext_uninstall_restores_backup_through_symlinked_library(linked_engi
     _install_framework_release(engine, _framework_files("v1"))
     engine.uninstall("RED4ext")
     assert proxy.read_text() == "user-original"
+
+
+def _broken_staging_only_entry(engine, tmp_path):
+    """Tony's state: the RED4ext entry points into a mod's staging folder, game files gone."""
+    staged = tmp_path / "staging/cyberpunk_2077/RED4ext 2380 1.31.1"
+    files = [staged / "red4ext/RED4ext.dll", staged / "bin/x64/winmm.dll"]
+    for path in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("staged")
+    installer.save_manifest({"RED4ext": {
+        "archive": str(tmp_path / "red4ext.zip"), "archive_cache": None,
+        "files": [str(path) for path in files], "game": "cyberpunk_2077", "backups": {},
+        "nexus": {"source": "github", "version": "v1.31.1"},
+    }}, "cyberpunk_2077")
+    return files
+
+
+def test_staging_only_red4ext_is_not_reported_installed(engine, tmp_path):
+    _broken_staging_only_entry(engine, tmp_path)
+    assert engine.is_framework_installed() is False
+
+
+def test_reinstall_repairs_staging_only_red4ext_without_touching_staging(engine, tmp_path):
+    staged = _broken_staging_only_entry(engine, tmp_path)
+    _install_framework_release(engine, {
+        "bin/x64/winmm.dll": "proxy", "red4ext/RED4ext.dll": "core",
+    }, version="v1.31.1")
+    assert (engine.game_root / "red4ext/RED4ext.dll").read_text() == "core"
+    assert (engine.game_root / "bin/x64/winmm.dll").read_text() == "proxy"
+    assert all(path.read_text() == "staged" for path in staged)
+    files = installer.load_manifest("cyberpunk_2077")["RED4ext"]["files"]
+    assert all(Path(f).is_relative_to(engine.game_root.resolve()) for f in files)
+
+
+def test_uninstall_of_staging_only_red4ext_leaves_staging_alone(engine, tmp_path):
+    staged = _broken_staging_only_entry(engine, tmp_path)
+    engine.uninstall("RED4ext")
+    assert "RED4ext" not in installer.load_manifest("cyberpunk_2077")
+    assert all(path.exists() for path in staged)

@@ -433,12 +433,25 @@ def check_conflicts(
 
 # ── Manifest ─────────────────────────────────────────────────────────────────
 
+def _normalise_manifest_path(filename: str) -> str:
+    path = Path(filename)
+    if path.name in ("", ".", ".."):
+        return str(path.resolve(strict=False))
+    return str(path.parent.resolve(strict=False) / path.name)
+
+
 def _resolve_manifest_paths(manifest: dict) -> tuple[dict, bool]:
-    """Resolve all file paths in manifest entries. Returns (manifest, changed)."""
+    """Normalise file paths in manifest entries. Returns (manifest, changed).
+
+    Only the directory part is resolved. The file itself may be a symlink
+    (e.g. another mod deployed over it from staging); following it would
+    rewrite a game path into a staging path, and the entry would no longer
+    point at the game folder.
+    """
     changed = False
     for entry in manifest.values():
         files = entry.get("files", [])
-        resolved = [str(Path(f).resolve(strict=False)) for f in files]
+        resolved = [_normalise_manifest_path(f) for f in files]
         if resolved != files:
             entry["files"] = resolved
             changed = True

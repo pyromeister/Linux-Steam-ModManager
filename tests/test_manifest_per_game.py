@@ -99,3 +99,15 @@ def test_removing_the_last_mod_drops_the_game_key(lsmm_data):
 def test_write_is_atomic(lsmm_data):
     record_install("A", lsmm_data / "a.zip", [], game_slug="g")
     assert not installer.MANIFEST_PATH.with_name("installed_mods.json.tmp").exists()
+
+
+def test_loading_does_not_follow_a_symlinked_game_file_into_staging(lsmm_data, tmp_path):
+    """A mod deployed over a framework file must not rewrite the framework's entry."""
+    game_file = tmp_path / "game/red4ext/RED4ext.dll"
+    staged = tmp_path / "staging/OtherMod/red4ext/RED4ext.dll"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("x")
+    record_install("RED4ext", tmp_path / "r.zip", [game_file], game_slug="cyberpunk_2077")
+    game_file.parent.mkdir(parents=True, exist_ok=True)
+    game_file.symlink_to(staged)
+    assert load_manifest("cyberpunk_2077")["RED4ext"]["files"] == [str(game_file.parent.resolve() / game_file.name)]

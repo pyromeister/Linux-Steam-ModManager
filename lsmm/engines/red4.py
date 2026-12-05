@@ -362,10 +362,12 @@ class RED4Engine(BaseEngine):
                         continue
                     try:
                         relative = self._game_relative(old_destination)
-                    except ValueError as error:
-                        raise RuntimeError(
-                            f"Unsafe old framework path outside game root: {old_destination}"
-                        ) from error
+                    except ValueError:
+                        # A broken old entry (e.g. paths rewritten into staging):
+                        # never touch files outside the game folder, just drop them.
+                        logger.warning("Ignoring old RED4ext file outside the game folder: %s",
+                                       old_destination)
+                        continue
                     destination = self._safe_destination(relative)
                     if destination.is_symlink() or (
                         destination.exists() and not destination.is_file()
@@ -1041,6 +1043,10 @@ class RED4Engine(BaseEngine):
                 try:
                     relative = self._game_relative(installed_file)
                 except ValueError as error:
+                    if mod_name == self.framework_name:
+                        logger.warning("Ignoring RED4ext file outside the game folder: %s",
+                                       installed_file)
+                        continue
                     raise ValueError(
                         f"Unsafe installed path outside game root: {installed_file}"
                     ) from error
