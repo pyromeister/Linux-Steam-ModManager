@@ -199,3 +199,37 @@ def test_nxm_failure_records_activity_with_details(flow, window, monkeypatch):
     assert (entry.action, entry.status) == ("Download", ERROR)
     assert "HTTP 500" in entry.details
     assert window._toast_details.call_args.args[1] is entry
+
+
+# ── FOMOD and variant archives over NXM ──────────────────────────────────────
+
+def test_nxm_archive_with_variants_asks_and_installs_choice(flow, window, monkeypatch):
+    from lsmm.core.installer import ArchiveVariantsError
+    window.engine.install.side_effect = [ArchiveVariantsError(["A", "B"], ["x"]), None]
+    monkeypatch.setattr("lsmm.gui.handlers.install.ask_variant", lambda w, v, n: "B")
+    handler.do_nxm_import(window, URL, "key")
+    assert window.engine.install.call_args.kwargs["variant"] == "B"
+    assert toasts(window)[-1].startswith("Installed:")
+
+
+def test_nxm_variant_cancel_installs_nothing_and_shows_no_error(flow, window, monkeypatch):
+    from lsmm.core.installer import ArchiveVariantsError
+    window.engine.install.side_effect = ArchiveVariantsError(["A", "B"], ["x"])
+    monkeypatch.setattr("lsmm.gui.handlers.install.ask_variant", lambda w, v, n: None)
+    handler.do_nxm_import(window, URL, "key")
+    assert window.engine.install.call_count == 1
+    assert toasts(window) == []
+
+
+def test_nxm_fomod_archive_uses_the_installer_choices(flow, window, monkeypatch):
+    monkeypatch.setattr(handler, "detect_fomod", lambda path: object())
+    monkeypatch.setattr("lsmm.gui.handlers.install.ask_fomod", lambda w, c: [("A/x", "x")])
+    handler.do_nxm_import(window, URL, "key")
+    assert window.engine.install.call_args.kwargs["fomod_files"] == [("A/x", "x")]
+
+
+def test_nxm_fomod_cancel_installs_nothing(flow, window, monkeypatch):
+    monkeypatch.setattr(handler, "detect_fomod", lambda path: object())
+    monkeypatch.setattr("lsmm.gui.handlers.install.ask_fomod", lambda w, c: None)
+    handler.do_nxm_import(window, URL, "key")
+    window.engine.install.assert_not_called()

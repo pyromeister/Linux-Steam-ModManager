@@ -21,6 +21,7 @@ import argparse
 from pathlib import Path
 
 from lsmm.core.config import load_profile, LOG_PATH
+from lsmm.core.installer import ArchiveVariantsError
 from lsmm.core.utils import available_games
 from lsmm.engines import load_engine
 from lsmm.core.version import APP_VERSION_DISPLAY
@@ -46,7 +47,16 @@ def cmd_install(engine, args):
     if not archive.exists():
         print(f"File not found: {archive}")
         sys.exit(1)
-    engine.install(archive, args.name)
+    kwargs = {"variant": args.variant} if args.variant else {}
+    try:
+        engine.install(archive, args.name, **kwargs)
+    except ArchiveVariantsError as error:
+        if not error.variants:
+            raise
+        print("This archive contains alternative versions. Install one with --variant:")
+        for name in error.variants:
+            print(f'  lsmm --game {args.game} install "{archive}" --variant "{name}"')
+        sys.exit(1)
 
 
 def cmd_uninstall(engine, args):
@@ -155,6 +165,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("install", help="Install a mod from an archive")
     p.add_argument("archive", help="Path to the archive file")
     p.add_argument("name", nargs="?", help="Override the mod name")
+    p.add_argument("--variant", metavar="FOLDER",
+                   help="For archives with alternative versions: the folder to install")
 
     # uninstall
     p = sub.add_parser("uninstall", help="Remove an installed mod")

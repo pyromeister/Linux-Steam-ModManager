@@ -161,6 +161,36 @@ def test_conflict_dialog_with_many_long_paths_fits(parent):
     assert find(dialogs[0], Gtk.ScrolledWindow) is not None
 
 
+def test_variant_dialog_with_many_options_fits_and_returns_choice(parent):
+    from lsmm.gui.dialogs.variant import show_variant_dialog
+    variants = [f"Option {i} - {'with a rather long description ' * 3}" for i in range(40)]
+    before = toplevels()
+    event, result = threading.Event(), [None]
+    show_variant_dialog(parent, variants, "NoExitCrouch-1234.zip", event, result)
+    pump()
+    dialogs = new_toplevels(before)
+    assert len(dialogs) == 1
+    assert_fits_deck(dialogs[0], "Variant dialog")
+    assert find(dialogs[0], Gtk.ScrolledWindow) is not None
+    second = find(dialogs[0], Gtk.ScrolledWindow).get_child()
+    buttons = []
+    stack = [second]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.CheckButton):
+            buttons.append(w)
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    assert len(buttons) == 40
+    target = next(b for b in buttons if b.get_child().get_label() == variants[3])
+    target.set_active(True)
+    dialogs[0].response("install")
+    pump()
+    assert event.is_set() and result[0] == variants[3]
+
+
 def test_update_results_with_many_mods_fits(parent):
     from lsmm.gui.dialogs.update_results import show_update_results
     updates = [(f"Mod number {i}", "1", "2.0", "skyrimspecialedition", i, i + 1000, "1.0")

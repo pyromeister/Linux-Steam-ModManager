@@ -294,3 +294,82 @@ def test_replace_mod_cancelled_fomod_leaves_old_version(window, tmp_path, monkey
         handler.replace_mod(window, engine, "Cool", tmp_path / "new.zip", None)
     engine.uninstall.assert_not_called()
     engine.install.assert_not_called()
+
+
+# ── Archives with alternative versions (variant folders) ─────────────────────
+
+def _variants_error():
+    from lsmm.core.installer import ArchiveVariantsError
+    return ArchiveVariantsError(["Melee and Ranged", "Only Melee"], ["r6/scripts/x.reds"])
+
+
+def test_install_one_asks_for_variant_and_retries(window, tmp_path, monkeypatch):
+    engine = MagicMock(supports_staging=True)
+    engine.install.side_effect = [_variants_error(), None]
+    asked = []
+    monkeypatch.setattr(handler, "ask_variant", lambda w, v, n: asked.append(v) or "Only Melee")
+    assert handler._install_one(window, tmp_path / "m.zip", engine) is True
+    assert asked == [["Melee and Ranged", "Only Melee"]]
+    assert engine.install.call_args.kwargs["variant"] == "Only Melee"
+
+
+def test_install_one_forced_retry_keeps_chosen_variant(window, tmp_path, monkeypatch):
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = [_variants_error(), ConflictError([("a", "b")]), None]
+    monkeypatch.setattr(handler, "ask_variant", lambda w, v, n: "Only Melee")
+    monkeypatch.setattr(handler, "ask_conflict", lambda w, c, n: True)
+    assert handler._install_one(window, tmp_path / "m.zip", engine) is True
+    last = engine.install.call_args.kwargs
+    assert last["force"] is True and last["variant"] == "Only Melee"
+
+
+def test_install_one_variant_cancel_is_a_warning_not_an_error(window, tmp_path, monkeypatch):
+    from lsmm.core.activity import ACTIVITY, WARNING
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = _variants_error()
+    monkeypatch.setattr(handler, "ask_variant", lambda w, v, n: None)
+    assert handler._install_one(window, tmp_path / "m.zip", engine) is False
+    assert engine.install.call_count == 1
+    assert ACTIVITY.entries()[0].status == WARNING
+    assert toasts(window) == []
+
+
+def test_collisions_without_variant_folders_are_reported(window, tmp_path, monkeypatch):
+    from lsmm.core.installer import ArchiveVariantsError
+    engine = MagicMock(supports_staging=False)
+    engine.install.side_effect = ArchiveVariantsError([], ["r6/scripts/x.reds"])
+    monkeypatch.setattr(handler, "ask_variant", MagicMock())
+    assert handler._install_one(window, tmp_path / "m.zip", engine) is False
+    handler.ask_variant.assert_not_called()
+    assert "same place" in toasts(window)[0]
+
+
+def test_replace_mod_reuses_the_installed_variant(window, tmp_path, lsmm_data, monkeypatch):
+    old = tmp_path / "Mod-1.zip"
+    old.write_bytes(b"old")
+    record_install("Mod", old, [], game_slug="g", archive_cache=old)
+    manifest = load_manifest("g")
+    manifest["Mod"]["variant"] = "Only Melee"
+    from lsmm.core.installer import save_manifest
+    save_manifest(manifest, "g")
+    engine = MagicMock(supports_staging=False, game_slug="g")
+    monkeypatch.setattr(handler, "ask_variant", MagicMock())
+    handler.replace_mod(window, engine, "Mod", tmp_path / "Mod-2.zip", None)
+    assert engine.install.call_args.kwargs["variant"] == "Only Melee"
+    handler.ask_variant.assert_not_called()
+
+
+def test_replace_mod_asks_again_when_variant_was_renamed(window, tmp_path, lsmm_data, monkeypatch):
+    old = tmp_path / "Mod-1.zip"
+    old.write_bytes(b"old")
+    record_install("Mod", old, [], game_slug="g", archive_cache=old)
+    manifest = load_manifest("g")
+    manifest["Mod"]["variant"] = "Old Name"
+    from lsmm.core.installer import save_manifest
+    save_manifest(manifest, "g")
+    engine = MagicMock(supports_staging=False, game_slug="g")
+    from lsmm.core.installer import VariantNotFoundError
+    engine.install.side_effect = [VariantNotFoundError("Old Name"), _variants_error(), None]
+    monkeypatch.setattr(handler, "ask_variant", lambda w, v, n: "Only Melee")
+    handler.replace_mod(window, engine, "Mod", tmp_path / "Mod-2.zip", None)
+    assert engine.install.call_args.kwargs["variant"] == "Only Melee"

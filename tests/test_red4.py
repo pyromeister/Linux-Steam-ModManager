@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from lsmm.core import installer
-from lsmm.core.installer import ConflictError
+from lsmm.core.installer import ArchiveVariantsError, ConflictError
 from lsmm.core.config import load_profile
 from lsmm.engines.red4 import RED4Engine, merge_wine_dll_overrides
 
@@ -694,12 +694,86 @@ def test_force_install_post_deploy_failure_restores_old_symlink_source_and_manif
     assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
 
-def test_route_rejects_flattened_destination_collisions(engine, tmp_path):
+def test_route_reports_variant_folders_instead_of_guessing(engine, tmp_path):
     archive = make_zip(tmp_path / "collision.zip", {
         "one/same.archive": "one", "two/same.archive": "two",
     })
-    with pytest.raises(ValueError, match="collision"):
+    with pytest.raises(ArchiveVariantsError) as info:
         engine.install(archive, mod_name="Collision")
+    assert info.value.variants == ["one", "two"]
+    assert info.value.collisions == ["archive/pc/mod/same.archive"]
+    assert "Collision" not in installer.load_manifest("cyberpunk_2077")
+    assert not (engine.game_root / "archive/pc/mod/same.archive").exists()
+
+
+def test_redscript_variants_like_no_exit_crouch_install_the_chosen_one(engine, tmp_path):
+    # Shape of the archive from the live report: one .reds per option folder.
+    archive = make_zip(tmp_path / "NoExitCrouch.zip", {
+        "Wrapper/Only Melee/NoExitCrouchWithStealthMeleeAttacks.reds": "melee",
+        "Wrapper/Melee and Ranged/NoExitCrouchWithStealthMeleeAttacks.reds": "both",
+    })
+    with pytest.raises(ArchiveVariantsError) as info:
+        engine.install(archive, mod_name="NoExitCrouch")
+    assert info.value.variants == ["Melee and Ranged", "Only Melee"]
+    assert isinstance(info.value, ValueError)  # old callers still see an error
+
+    engine.install(archive, mod_name="NoExitCrouch", variant="Only Melee")
+    deployed = engine.game_root / "r6/scripts/NoExitCrouchWithStealthMeleeAttacks.reds"
+    assert deployed.read_text() == "melee"
+    assert installer.load_manifest("cyberpunk_2077")["NoExitCrouch"]["variant"] == "Only Melee"
+
+
+def test_variant_keeps_its_canonical_tree(engine, tmp_path):
+    archive = make_zip(tmp_path / "options.zip", {
+        "Option A/r6/scripts/mod.reds": "a",
+        "Option A/archive/pc/mod/a.archive": "a",
+        "Option B/r6/scripts/mod.reds": "b",
+    })
+    engine.install(archive, mod_name="Options", variant="Option A")
+    assert (engine.game_root / "r6/scripts/mod.reds").read_text() == "a"
+    assert (engine.game_root / "archive/pc/mod/a.archive").read_text() == "a"
+
+
+@pytest.mark.parametrize("variant", ["missing", "..", "Option A/r6", ""])
+def test_unknown_or_unsafe_variant_is_rejected(engine, tmp_path, variant):
+    archive = make_zip(tmp_path / "options.zip", {
+        "Option A/r6/scripts/mod.reds": "a", "Option B/r6/scripts/mod.reds": "b",
+    })
+    with pytest.raises(ValueError, match="Variant not found"):
+        engine.install(archive, mod_name="Options", variant=variant)
+
+
+def test_identical_duplicates_are_installed_once(engine, tmp_path):
+    archive = make_zip(tmp_path / "dupes.zip", {
+        "script.reds": "same", "loose copy/script.reds": "same",
+    })
+    engine.install(archive, mod_name="Dupes")
+    assert (engine.game_root / "r6/scripts/script.reds").read_text() == "same"
+
+
+def test_different_files_in_one_folder_are_not_offered_as_variants(engine, tmp_path):
+    archive = make_zip(tmp_path / "mixed.zip", {
+        "script.reds": "root", "sub/script.reds": "nested",
+    })
+    with pytest.raises(ArchiveVariantsError) as info:
+        engine.install(archive, mod_name="Mixed")
+    assert info.value.variants == []
+    assert "r6/scripts/script.reds" in str(info.value)
+
+
+def test_fomod_selection_limits_the_routed_files(engine, tmp_path):
+    archive = make_zip(tmp_path / "fomod.zip", {
+        "fomod/ModuleConfig.xml": "<config/>",
+        "A/mod.reds": "a", "B/mod.reds": "b",
+    })
+    engine.install(archive, mod_name="Picked", fomod_files=[("B/mod.reds", "r6/scripts/mod.reds")])
+    assert (engine.game_root / "r6/scripts/mod.reds").read_text() == "b"
+
+
+def test_fomod_selection_blocks_path_traversal(engine, tmp_path):
+    archive = make_zip(tmp_path / "evil.zip", {"A/mod.reds": "a"})
+    with pytest.raises(ValueError, match="traversal"):
+        engine.install(archive, mod_name="Evil", fomod_files=[("A/mod.reds", "../../escape.reds")])
 
 
 def test_active_state_requires_symlink_to_own_staging(engine, tmp_path):

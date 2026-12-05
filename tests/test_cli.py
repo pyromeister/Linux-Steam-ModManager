@@ -103,6 +103,25 @@ def test_install_calls_engine(engine, tmp_path):
     engine.install.assert_called_once_with(archive, "My Mod")
 
 
+def test_install_with_variant(engine, tmp_path):
+    archive = tmp_path / "mod.zip"
+    archive.write_bytes(b"PK")
+    assert cli.main(["install", str(archive), "--variant", "Only Melee"]) == 0
+    engine.install.assert_called_once_with(archive, None, variant="Only Melee")
+
+
+def test_install_lists_variants_when_archive_has_several(engine, tmp_path, capsys):
+    from lsmm.core.installer import ArchiveVariantsError
+    archive = tmp_path / "mod.zip"
+    archive.write_bytes(b"PK")
+    engine.install.side_effect = ArchiveVariantsError(["A", "B"], ["x"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["install", str(archive)])
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert '--variant "A"' in out and '--variant "B"' in out
+
+
 def test_install_missing_file_fails(engine, tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["install", str(tmp_path / "missing.zip")])
