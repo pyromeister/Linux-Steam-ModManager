@@ -19,6 +19,7 @@ import zipfile
 from pathlib import Path
 
 from lsmm.core import installer as installer_core
+from lsmm.core import limits, net
 
 from lsmm.core.config import (
     _patch_launch_option,
@@ -238,7 +239,7 @@ class RED4Engine(BaseEngine):
             headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            with net.urlopen(request, timeout=15) as response:
                 release = json.loads(self._read_limited(
                     response, MAX_RELEASE_METADATA, "RED4ext release metadata"
                 ))
@@ -274,7 +275,7 @@ class RED4Engine(BaseEngine):
             download = urllib.request.Request(
                 asset["browser_download_url"], headers={"User-Agent": USER_AGENT}
             )
-            with urllib.request.urlopen(download, timeout=120) as response:
+            with net.urlopen(download, timeout=120) as response:
                 total = int(response.headers.get("Content-Length", 0))
                 if total > MAX_FRAMEWORK_DOWNLOAD:
                     raise RuntimeError(
@@ -1071,8 +1072,14 @@ class RED4Engine(BaseEngine):
         ]
         try:
             subprocess.run(
-                command, cwd=self.game_root, check=True, capture_output=True, text=True
+                command, cwd=self.game_root, check=True, capture_output=True, text=True,
+                timeout=limits.REDMOD_TIMEOUT,
             )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"REDmod compilation did not finish within {limits.REDMOD_TIMEOUT // 60} minutes "
+                "and was stopped"
+            ) from error
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or error.stdout or str(error)).strip()
             raise RuntimeError(f"REDmod compilation failed: {detail}") from error

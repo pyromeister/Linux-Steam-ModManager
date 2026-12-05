@@ -221,7 +221,7 @@ def test_red4ext_setup_uses_safe_extraction_and_configures_overrides(engine, tmp
         response.headers = {"Content-Length": str(len(body))}
         response.__enter__.return_value = response
         responses.append(response)
-    with patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=responses), \
+    with patch("lsmm.engines.red4.net.urlopen", side_effect=responses), \
          patch.object(engine, "setup_launch", return_value="merged") as setup_launch:
         assert engine.setup_framework() == "v1.2.3"
     assert (engine.game_root / "bin/x64/version.dll").exists()
@@ -243,7 +243,7 @@ def test_red4ext_setup_rolls_back_files_and_manifest_when_launch_setup_fails(eng
     response2 = MagicMock(headers={"Content-Length": str(len(payload.getvalue()))})
     response2.read.side_effect = [payload.getvalue(), b""]
     response2.__enter__.return_value = response2
-    with patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=[response1, response2]), \
+    with patch("lsmm.engines.red4.net.urlopen", side_effect=[response1, response2]), \
          patch.object(engine, "setup_launch", side_effect=RuntimeError("Steam write failed")):
         with pytest.raises(RuntimeError, match="Steam write failed"):
             engine.setup_framework()
@@ -265,7 +265,7 @@ def test_red4ext_setup_rejects_path_traversal(engine):
     response2 = MagicMock(headers={"Content-Length": str(len(payload.getvalue()))})
     response2.read.side_effect = [payload.getvalue(), b""]
     response2.__enter__.return_value = response2
-    with patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=[response1, response2]):
+    with patch("lsmm.engines.red4.net.urlopen", side_effect=[response1, response2]):
         with pytest.raises(RuntimeError, match="unsafe|traversal"):
             engine.setup_framework()
     assert not (engine.game_root.parent / "escape.dll").exists()
@@ -403,6 +403,40 @@ def test_compile_redmods_reports_missing_tool_and_command_failure(engine):
          )):
         with pytest.raises(RuntimeError, match="deploy exploded"):
             engine.compile_redmods()
+
+
+def test_compile_redmods_has_timeout(engine):
+    from lsmm.core import limits
+    exe = engine.game_root / "tools/redmod/bin/redMod.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"exe")
+    with patch("lsmm.engines.red4.shutil.which", return_value="protontricks-launch"), \
+         patch("lsmm.engines.red4.subprocess.run",
+               side_effect=subprocess.TimeoutExpired([], limits.REDMOD_TIMEOUT)) as run:
+        with pytest.raises(RuntimeError, match="did not finish"):
+            engine.compile_redmods()
+    assert run.call_args.kwargs["timeout"] == limits.REDMOD_TIMEOUT
+
+
+def test_setup_framework_refuses_http_download_url(engine, monkeypatch):
+    """The release asset URL comes from the network: plain HTTP is refused (#84)."""
+    from lsmm.core import net
+    release = {"tag_name": "v1", "assets": [
+        {"name": "red4ext_1.zip", "browser_download_url": "http://evil.example/red4ext.zip"}]}
+    metadata = MagicMock()
+    metadata.__enter__.return_value = metadata
+    metadata.read.side_effect = [json.dumps(release).encode(), b""]
+    metadata.headers = {}
+    opened = []
+
+    def fake_open(req, timeout=None):
+        opened.append(req.full_url)
+        return metadata
+
+    monkeypatch.setattr(net._OPENER, "open", fake_open)
+    with pytest.raises((net.InsecureURLError, RuntimeError), match="non-HTTPS"):
+        engine.setup_framework()
+    assert opened == ["https://api.github.com/repos/WopsS/RED4ext/releases/latest"]
 
 
 @pytest.mark.parametrize("name", ["", ".", "..", "RED4ext", "red4EXT", "/tmp/evil", "a/b", r"a\b"])
@@ -724,7 +758,7 @@ def _install_framework_release(engine, files, *, version="v1", launch_error=None
     download.__enter__.return_value = download
     launch_result = RuntimeError(launch_error) if launch_error else "ok"
     with patch(
-        "lsmm.engines.red4.urllib.request.urlopen", side_effect=[metadata, download]
+        "lsmm.engines.red4.net.urlopen", side_effect=[metadata, download]
     ), patch.object(engine, "setup_launch", side_effect=[launch_result]):
         return engine.setup_framework()
 
@@ -842,7 +876,7 @@ def test_red4ext_download_is_bounded_for_header_and_stream(engine, advertise_siz
     payload = b"x" * 32
     responses = _framework_responses(payload, content_length=len(payload) if advertise_size else None)
     with patch("lsmm.engines.red4.MAX_FRAMEWORK_DOWNLOAD", 16), \
-         patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=responses):
+         patch("lsmm.engines.red4.net.urlopen", side_effect=responses):
         with pytest.raises(RuntimeError, match="download.*limit|too large"):
             engine.setup_framework()
 
@@ -862,7 +896,7 @@ def test_red4ext_extraction_is_bounded(engine, files, constant, limit, message):
             archive.writestr(name, value)
     responses = _framework_responses(payload.getvalue(), content_length=len(payload.getvalue()))
     with patch(f"lsmm.engines.red4.{constant}", limit), \
-         patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=responses):
+         patch("lsmm.engines.red4.net.urlopen", side_effect=responses):
         with pytest.raises(RuntimeError, match=message):
             engine.setup_framework()
 
@@ -876,7 +910,7 @@ def test_red4ext_setup_rejects_escaping_symlink_parent(engine, tmp_path):
     engine.game_root.mkdir(parents=True)
     (engine.game_root / "bin").symlink_to(outside, target_is_directory=True)
     responses = _framework_responses(payload.getvalue(), content_length=len(payload.getvalue()))
-    with patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=responses):
+    with patch("lsmm.engines.red4.net.urlopen", side_effect=responses):
         with pytest.raises(RuntimeError, match="unsafe|symlink|outside"):
             engine.setup_framework()
     assert not (outside / "x64/version.dll").exists()
@@ -891,7 +925,7 @@ def test_red4ext_uninstall_restores_preexisting_files_from_manifest(engine):
         archive.writestr("red4ext/bin/x64/version.dll", "replacement")
         archive.writestr("red4ext/red4ext/red4ext.dll", "core")
     responses = _framework_responses(payload.getvalue(), content_length=len(payload.getvalue()))
-    with patch("lsmm.engines.red4.urllib.request.urlopen", side_effect=responses), \
+    with patch("lsmm.engines.red4.net.urlopen", side_effect=responses), \
          patch.object(engine, "setup_launch", return_value="ok"):
         engine.setup_framework()
     entry = installer.load_manifest()["RED4ext"]
