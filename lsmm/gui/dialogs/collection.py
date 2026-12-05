@@ -4,6 +4,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
+from lsmm.core.desktop import quiet_link_button
 from lsmm.core import profiles as prof
 from lsmm.core.config import get_nexus_api_key
 from lsmm.core.nexus import file_page_url
@@ -103,6 +104,7 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
                 uri = file_page_url(mod.get("game_domain") or game_domain,
                                     mod["mod_id"], mod.get("file_id"))
                 link_btn = Gtk.LinkButton(uri=uri, label="Open")
+                quiet_link_button(link_btn)
                 link_btn.set_tooltip_text("Open this file on Nexus Mods")
                 link_btn.set_valign(Gtk.Align.CENTER)
                 row_box.append(link_btn)

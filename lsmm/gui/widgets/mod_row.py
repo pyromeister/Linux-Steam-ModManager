@@ -3,6 +3,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Pango
 
+from lsmm.core.desktop import quiet_link_button
+
 
 class ModRow(Gtk.ListBoxRow):
     def __init__(self, mod: dict, on_toggle):
@@ -59,6 +61,7 @@ class ModRow(Gtk.ListBoxRow):
                 link.set_valign(Gtk.Align.CENTER)
                 link.add_css_class("caption")
                 link.set_has_frame(False)
+                quiet_link_button(link)
                 box.append(link)
 
             size_kb = nexus.get("size_kb")
@@ -122,6 +125,7 @@ class PendingModRow(Gtk.ListBoxRow):
             from lsmm.core.nexus import file_page_url
             uri = file_page_url(mod.get("game_domain") or game_domain, mod["mod_id"], mod.get("file_id"))
             link_btn = Gtk.LinkButton(uri=uri, label="Open on Nexus")
+            quiet_link_button(link_btn)
             link_btn.set_valign(Gtk.Align.CENTER)
             link_btn.add_css_class("caption")
             box.append(link_btn)

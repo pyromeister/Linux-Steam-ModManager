@@ -3,8 +3,9 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import GLib, Gtk
+from gi.repository import GLib
 
+from lsmm.core.desktop import open_uri
 from lsmm.core.activity import ACTIVITY, OK
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
 
@@ -99,9 +100,7 @@ def update_all_async(window, updates: list):
             )
             for game_domain, mod_id, _name in browser_mods:
                 url = f"https://www.nexusmods.com/{game_domain}/mods/{mod_id}"
-                GLib.idle_add(
-                    Gtk.UriLauncher.new(url).launch, window, None, None, None
-                )
+                GLib.idle_add(open_uri, url)
 
         GLib.idle_add(window._progress_done)
         GLib.idle_add(window.status_label.set_text, "Ready")

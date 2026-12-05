@@ -596,9 +596,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._toast("No Steam App ID for this game")
             return
 
-        import subprocess
+        from lsmm.core.desktop import open_uri
         try:
-            subprocess.Popen(["xdg-open", f"steam://rungameid/{app_id}"])
+            if not open_uri(f"steam://rungameid/{app_id}"):
+                raise RuntimeError("xdg-open not found")
             self._toast("Launching via Steam…")
         except Exception as e:
             self._toast(f"Launch failed: {e}")
@@ -845,9 +846,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._tracked_rows.append(row)
 
     def _open_nexus_page(self, url: str) -> None:
-        import subprocess
+        from lsmm.core.desktop import open_uri
         try:
-            subprocess.Popen(["xdg-open", url])
+            if not open_uri(url):
+                raise RuntimeError("xdg-open not found")
         except Exception as e:
             self._toast(f"Could not open browser: {e}")
 

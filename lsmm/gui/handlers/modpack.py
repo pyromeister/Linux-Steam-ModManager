@@ -10,11 +10,11 @@ Two ways, depending on the account:
 """
 import logging
 import re
-import subprocess
 import threading
 import time
 from pathlib import Path
 
+from lsmm.core import desktop
 from lsmm.gui.handlers import nxm as downloads
 
 logger = logging.getLogger(__name__)
@@ -30,27 +30,8 @@ def _glib():
 
 
 def open_uri(uri: str) -> bool:
-    """Open a web page in the default browser. Returns False if nothing opened.
-
-    Gio goes through the desktop portal inside Flatpak and does not tie the
-    browser's console output to LSMM. xdg-open is the fallback, with its
-    output silenced so browser warnings don't look like LSMM errors.
-    """
-    try:
-        import gi
-        gi.require_version("Gio", "2.0")
-        from gi.repository import Gio
-        if Gio.AppInfo.launch_default_for_uri(uri, None):
-            return True
-    except Exception as e:
-        logger.info("Gio could not open %s: %s", uri, e)
-    try:
-        subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-        return True
-    except OSError as e:
-        logger.warning("Could not open %s: %s", uri, e)
-        return False
+    """Open a web page in the default browser, quietly. False if nothing opened."""
+    return desktop.open_uri(uri)
 
 
 def nexus_mod_id_from_filename(name: str) -> int | None:

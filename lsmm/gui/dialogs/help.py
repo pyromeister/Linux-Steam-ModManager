@@ -5,6 +5,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from lsmm.core.desktop import open_uri
 from lsmm.core.version import APP_VERSION_DISPLAY
 
 
@@ -69,7 +70,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
         btn = Gtk.Button(label=label)
         btn.add_css_class("pill")
         _u = url
-        btn.connect("clicked", lambda b, u=_u: Gtk.UriLauncher.new(u).launch(win, None, None, None))
+        btn.connect("clicked", lambda b, u=_u: open_uri(u))
         links_box.append(btn)
     outer.append(links_box)
 
@@ -135,5 +136,5 @@ def _populate_help_page(page, win):
         row.set_activatable(True)
         row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
         _url = url
-        row.connect("activated", lambda r, u=_url: Gtk.UriLauncher.new(u).launch(win, None, None, None))
+        row.connect("activated", lambda r, u=_url: open_uri(u))
         about_group.add(row)
