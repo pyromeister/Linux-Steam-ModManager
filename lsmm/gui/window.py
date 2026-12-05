@@ -388,6 +388,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
         header_label.set_xalign(0)
         header_box.append(header_label)
 
+        from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
+        header_box.append(build_bulk_toggle_buttons(self))
+
         self.active_set_label = Gtk.Label(label="No active set")
         self.active_set_label.add_css_class("dim-label")
         self.active_set_label.add_css_class("caption")
@@ -624,6 +627,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.uninstall_btn.set_sensitive(has_engine)
         self.nxm_btn.set_sensitive(has_engine)
         self.update_btn.set_sensitive(has_engine)
+        from lsmm.gui.handlers.bulk_toggle import update_bulk_toggle_sensitivity
+        update_bulk_toggle_sensitivity(self)
 
     def _on_install(self, _btn):
         if not self.engine:

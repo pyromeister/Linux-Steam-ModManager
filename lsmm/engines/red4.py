@@ -940,6 +940,60 @@ class RED4Engine(BaseEngine):
                 self._recompile_after_rollback(error)
                 raise
 
+    def set_mods_active(self, mod_names: list[str], active: bool) -> dict[str, Exception]:
+        """Deploy or undeploy several mods, compiling REDmods only once.
+
+        Mods that fail (not installed, file conflict) are reported and skipped.
+        If the single REDmod compile fails, the REDmods changed in this batch
+        are put back as they were and reported as failed.
+        """
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        manifest = load_manifest(self.game_slug)
+        failures: dict[str, Exception] = {}
+        changed_redmods: list[tuple[str, bool]] = []
+        for name in mod_names:
+            entry = manifest.get(name)
+            try:
+                if name == self.framework_name:
+                    raise ValueError(f"{name} is the mod framework and stays enabled")
+                if not entry or not is_staged(game_slug, name):
+                    raise ValueError(f"Mod not installed: {name}")
+                was_active = self._is_mod_active(game_slug, name)
+                if active:
+                    conflicts = self._deployment_conflicts(
+                        get_mod_staging_dir(game_slug, name), name
+                    )
+                    if conflicts:
+                        raise ConflictError(conflicts)
+                    deploy_mod(game_slug, name, self.game_root)
+                else:
+                    undeploy_mod(game_slug, name, self.game_root)
+            except Exception as error:  # noqa: BLE001 - reported per mod
+                failures[name] = error
+                continue
+            if entry.get("redmod") and was_active != active:
+                changed_redmods.append((name, was_active))
+        if changed_redmods:
+            try:
+                self.compile_redmods()
+            except Exception as error:  # noqa: BLE001 - reported per mod
+                for name, was_active in changed_redmods:
+                    try:
+                        if was_active:
+                            deploy_mod(game_slug, name, self.game_root)
+                        else:
+                            undeploy_mod(game_slug, name, self.game_root)
+                    except Exception:  # noqa: BLE001
+                        logger.warning("Could not roll back %s", name, exc_info=True)
+                try:
+                    self._recompile_after_rollback(error)
+                    reported: Exception = error
+                except Exception as rollback_error:  # noqa: BLE001
+                    reported = rollback_error
+                for name, _ in changed_redmods:
+                    failures[name] = reported
+        return failures
+
     def uninstall(self, mod_name: str) -> None:
         entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
