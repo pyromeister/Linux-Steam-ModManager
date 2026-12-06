@@ -8,15 +8,34 @@ from gi.repository import Adw, GLib, Gtk, Pango
 MAX_LISTED = 50
 
 
+UNMANAGED_OWNER = "<unmanaged>"
+
+
 def conflict_summary(mod_name: str, conflicts: list) -> str:
-    return (f"<b>{GLib.markup_escape_text(mod_name)}</b> would overwrite "
-            f"{len(conflicts)} file(s) from other mods:")
+    name = GLib.markup_escape_text(mod_name)
+    unmanaged = sum(1 for _rel, owner in conflicts if owner == UNMANAGED_OWNER)
+    managed = len(conflicts) - unmanaged
+    if not unmanaged:
+        return f"<b>{name}</b> would overwrite {managed} file(s) from other mods:"
+    note = (f"{unmanaged} file(s) in the game folder do not belong to any mod in LSMM. "
+            "They are backed up first and restored when you uninstall "
+            f"<b>{name}</b>.")
+    if not managed:
+        return f"<b>{name}</b> would overwrite {unmanaged} existing file(s). {note}"
+    return (f"<b>{name}</b> would overwrite {managed} file(s) from other mods "
+            f"and {unmanaged} existing file(s). {note}")
+
+
+def _owner_text(owner: str) -> str:
+    if owner == UNMANAGED_OWNER:
+        return "not managed by LSMM, will be backed up"
+    return f"owned by <b>{GLib.markup_escape_text(owner)}</b>"
 
 
 def conflict_lines(conflicts: list) -> str:
     lines = "\n".join(
         f"• <tt>{GLib.markup_escape_text(rel)}</tt>\n"
-        f"   owned by <b>{GLib.markup_escape_text(owner)}</b>"
+        f"   {_owner_text(owner)}"
         for rel, owner in conflicts[:MAX_LISTED]
     )
     if len(conflicts) > MAX_LISTED:

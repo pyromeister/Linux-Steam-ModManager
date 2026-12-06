@@ -464,14 +464,78 @@ def test_install_rejects_symlinked_destination_parent_that_escapes_game(engine, 
     assert not (outside / "pc/mod/escape.archive").exists()
 
 
-def test_install_rejects_unmanaged_destination_even_with_force(engine, tmp_path):
+def test_install_blocks_unmanaged_destination_without_force(engine, tmp_path):
     destination = engine.game_root / "archive/pc/mod/existing.archive"
     destination.parent.mkdir(parents=True)
     destination.write_text("user data")
     archive = make_zip(tmp_path / "conflict.zip", {"existing.archive": "mod data"})
     with pytest.raises(ConflictError, match="unmanaged"):
-        engine.install(archive, mod_name="Conflict", force=True)
+        engine.install(archive, mod_name="Conflict")
     assert destination.read_text() == "user data"
+    assert not (tmp_path / "backups/cyberpunk_2077/Conflict").exists()
+
+
+def test_force_install_backs_up_unmanaged_file_and_uninstall_restores_it(engine, tmp_path):
+    destination = engine.game_root / "engine/tools/scc.exe"
+    destination.parent.mkdir(parents=True)
+    destination.write_text("manual redscript")
+    archive = make_zip(tmp_path / "redscript.zip", {
+        "engine/tools/scc.exe": "new redscript", "r6/config/cybercmd/scc.toml": "config",
+    })
+
+    engine.install(archive, mod_name="redscript", force=True)
+
+    assert destination.read_text() == "new redscript"
+    assert hard_linked(destination)
+    backups = installer.load_manifest("cyberpunk_2077")["redscript"]["backups"]
+    backup = Path(backups[str(destination.absolute())])
+    assert backup.is_relative_to(tmp_path / "backups/cyberpunk_2077/redscript")
+    assert backup.read_text() == "manual redscript"
+    assert not list((tmp_path / "staging/cyberpunk_2077").glob(".redscript.unmanaged-*"))
+
+    engine.uninstall("redscript")
+
+    assert destination.read_text() == "manual redscript"
+    assert not backup.exists()
+    assert "redscript" not in installer.load_manifest("cyberpunk_2077")
+
+
+def test_reinstall_after_unmanaged_takeover_keeps_original_backup(engine, tmp_path):
+    destination = engine.game_root / "engine/tools/scc.exe"
+    destination.parent.mkdir(parents=True)
+    destination.write_text("manual redscript")
+    first = make_zip(tmp_path / "redscript-1.zip", {
+        "engine/tools/scc.exe": "v1", "r6/config/cybercmd/scc.toml": "config",
+    })
+    second = make_zip(tmp_path / "redscript-2.zip", {
+        "engine/tools/scc.exe": "v2", "r6/config/cybercmd/scc.toml": "config",
+    })
+    engine.install(first, mod_name="redscript", force=True)
+
+    engine.install(second, mod_name="redscript")
+
+    assert destination.read_text() == "v2"
+    engine.uninstall("redscript")
+    assert destination.read_text() == "manual redscript"
+
+
+def test_failed_force_install_restores_unmanaged_file_and_drops_backup(engine, tmp_path):
+    destination = engine.game_root / "archive/pc/mod/existing.archive"
+    destination.parent.mkdir(parents=True)
+    destination.write_text("user data")
+    archive = make_zip(tmp_path / "conflict.zip", {"existing.archive": "mod data"})
+    manifest_before = installer.load_manifest("cyberpunk_2077")
+
+    with patch("lsmm.engines.red4.deploy_mod", side_effect=RuntimeError("deploy failed")):
+        with pytest.raises(RuntimeError, match="deploy failed"):
+            engine.install(archive, mod_name="Conflict", force=True)
+
+    assert destination.read_text() == "user data"
+    assert not destination.is_symlink()
+    assert installer.load_manifest("cyberpunk_2077") == manifest_before
+    assert not (tmp_path / "staging/cyberpunk_2077/Conflict").exists()
+    assert not list((tmp_path / "backups/cyberpunk_2077/Conflict").rglob("*.archive"))
+    assert not list((tmp_path / "staging/cyberpunk_2077").glob(".Conflict.unmanaged-*"))
 
 
 def test_install_blocks_managed_conflict_without_force(engine, tmp_path):
@@ -515,7 +579,7 @@ def test_old_staged_owner_uninstall_preserves_forced_winner(engine, tmp_path):
     assert "Second" in installer.load_manifest("cyberpunk_2077")
 
 
-def test_force_install_with_mixed_managed_and_unmanaged_conflicts_is_atomic(engine, tmp_path):
+def test_force_install_with_mixed_managed_and_unmanaged_conflicts(engine, tmp_path):
     first = make_zip(tmp_path / "mixed-first.zip", {"managed.archive": "old"})
     engine.install(first, mod_name="First")
     unmanaged = engine.game_root / "archive/pc/mod/unmanaged.archive"
@@ -523,15 +587,39 @@ def test_force_install_with_mixed_managed_and_unmanaged_conflicts_is_atomic(engi
     candidate = make_zip(tmp_path / "mixed-candidate.zip", {
         "managed.archive": "new", "unmanaged.archive": "replacement",
     })
+
+    with pytest.raises(ConflictError, match="unmanaged"):
+        engine.install(candidate, mod_name="Second")
+    engine.install(candidate, mod_name="Second", force=True)
+
+    assert (engine.game_root / "archive/pc/mod/managed.archive").read_text() == "new"
+    assert unmanaged.read_text() == "replacement"
+    engine.uninstall("Second")
+    assert unmanaged.read_text() == "user"
+
+
+def test_force_with_unmanaged_and_ambiguous_conflicts_is_atomic(engine, tmp_path):
+    first = make_zip(tmp_path / "stale-owner.zip", {"shared.archive": "managed"})
+    engine.install(first, mod_name="First")
+    engine.disable_mod("First")
+    stale = engine.game_root / "archive/pc/mod/shared.archive"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text("user replacement")
+    unmanaged = engine.game_root / "archive/pc/mod/unmanaged.archive"
+    unmanaged.write_text("user")
+    candidate = make_zip(tmp_path / "mixed-candidate.zip", {
+        "shared.archive": "new", "unmanaged.archive": "replacement",
+    })
     manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with pytest.raises(ConflictError, match="unmanaged"):
         engine.install(candidate, mod_name="Second", force=True)
 
-    assert (engine.game_root / "archive/pc/mod/managed.archive").read_text() == "old"
+    assert stale.read_text() == "user replacement"
     assert unmanaged.read_text() == "user"
     assert installer.load_manifest("cyberpunk_2077") == manifest_before
     assert not (tmp_path / "staging/cyberpunk_2077/Second").exists()
+    assert not (tmp_path / "backups/cyberpunk_2077/Second").exists()
 
 
 def test_copy_fallback_old_owner_uninstall_cannot_delete_identical_winner(

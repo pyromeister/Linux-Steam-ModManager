@@ -59,6 +59,8 @@ USER_AGENT = "linux-mod-manager/1.0"
 _CANONICAL_ROOTS = {"archive", "bin", "engine", "mods", "r6", "red4ext", "tools"}
 _OVERRIDE_RE = re.compile(r'WINEDLLOVERRIDES=(?P<quote>["\']?)(?P<value>[^"\'\s]*)(?P=quote)')
 MAX_RELEASE_METADATA = 2 * 1024 * 1024
+# Conflict owner for a game file no installed mod claims.
+UNMANAGED_OWNER = "<unmanaged>"
 MAX_FRAMEWORK_DOWNLOAD = 256 * 1024 * 1024
 MAX_FRAMEWORK_MEMBERS = 10_000
 MAX_FRAMEWORK_MEMBER_SIZE = 512 * 1024 * 1024
@@ -736,7 +738,15 @@ class RED4Engine(BaseEngine):
             elif occupied:
                 if own_active and not foreign:
                     continue
-                owner = "<unmanaged>"
+                if foreign:
+                    # A disabled mod still claims this path: the file on disk
+                    # is foreign, but a backup would not settle who owns it.
+                    owner = (
+                        "<unmanaged file over disabled "
+                        f"{', '.join(sorted(foreign))}>"
+                    )
+                else:
+                    owner = UNMANAGED_OWNER
             elif len(foreign) > 1:
                 owner = f"<ambiguous: multiple owners {', '.join(sorted(foreign))}>"
             elif foreign:
@@ -898,6 +908,8 @@ class RED4Engine(BaseEngine):
         winner_backups = dict(old_entry.get("backups", {}))
         retired_backups = []
         restored_dropped = []
+        unmanaged_backup_dir = None
+        unmanaged_quarantine = None
         transaction_finished = False
         try:
             with temp_extract_dir() as extracted:
@@ -931,11 +943,58 @@ class RED4Engine(BaseEngine):
                 retired_backups.append((destination, backup))
                 winner_backups.pop(destination_key)
             conflicts = self._deployment_conflicts(candidate, name)
-            if conflicts and (
+            # With force, plain unmanaged files (left by a manual install or
+            # another tool) are backed up and replaced; uninstall restores
+            # them. Ambiguous ownership still blocks.
+            unmanaged = [
+                relative for relative, owner in conflicts if owner == UNMANAGED_OWNER
+            ]
+            conflicts = [
+                (relative, owner) for relative, owner in conflicts
+                if owner != UNMANAGED_OWNER
+            ]
+            if (conflicts or unmanaged) and (
                 not force or any(owner.startswith("<") for _, owner in conflicts)
             ):
-                raise ConflictError(conflicts)
+                raise ConflictError(
+                    conflicts + [(relative, UNMANAGED_OWNER) for relative in unmanaged]
+                )
+            for relative_name in unmanaged:
+                destination = self._safe_destination(Path(relative_name))
+                if not destination.is_file():
+                    raise ConflictError([(relative_name, "<unmanaged non-file>")])
             archive_cache = cache_archive(archive_path, game_slug)
+
+            if unmanaged:
+                backup_root = installer_core.BACKUPS_DIR / game_slug / name
+                backup_root.mkdir(parents=True, exist_ok=True)
+                unmanaged_backup_dir = Path(tempfile.mkdtemp(
+                    prefix="unmanaged-", dir=backup_root
+                ))
+                unmanaged_quarantine = Path(tempfile.mkdtemp(
+                    prefix=f".{name}.unmanaged-", dir=staging_root
+                ))
+                for relative_name in unmanaged:
+                    relative = Path(relative_name)
+                    destination = self._safe_destination(relative)
+                    backup = unmanaged_backup_dir / relative
+                    saved_destination = unmanaged_quarantine / relative
+                    self._require_contained(unmanaged_backup_dir, backup, "backup path")
+                    self._require_contained(
+                        unmanaged_quarantine, saved_destination, "quarantine destination"
+                    )
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(destination, backup)
+                    saved_destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.rename(saved_destination)
+                    quarantined_destinations.append((destination, saved_destination))
+                    # An older original already saved for this path stays the one
+                    # uninstall restores.
+                    winner_backups.setdefault(str(destination.absolute()), str(backup))
+                logger.info(
+                    "Backed up %d unmanaged file(s) replaced by %s to %s",
+                    len(unmanaged), name, unmanaged_backup_dir,
+                )
 
             # Quarantine both sides of each ownership transfer. Moving the old
             # destination preserves symlinks byte-for-byte for rollback. Moving
@@ -1044,7 +1103,7 @@ class RED4Engine(BaseEngine):
                     rollback_step(lambda: backup_dir.rename(staging_dir))
                 if old_active and staging_dir.exists():
                     rollback_step(lambda: deploy_mod(game_slug, name, self.game_root))
-            if transaction_dir:
+            if transaction_dir or unmanaged_quarantine:
                 for source, saved_source in reversed(quarantined_sources):
                     rollback_step(lambda source=source, saved_source=saved_source: (
                         source.parent.mkdir(parents=True, exist_ok=True),
@@ -1062,8 +1121,12 @@ class RED4Engine(BaseEngine):
             rollback_step(lambda: save_manifest(old_manifest, self.game_slug))
             if swapped and (redmod or old_entry.get("redmod")):
                 rollback_step(self.compile_redmods)
+            if unmanaged_backup_dir and not rollback_errors:
+                rollback_step(lambda: shutil.rmtree(unmanaged_backup_dir))
             if rollback_errors:
-                recovery = transaction_dir or backup_dir or staging_dir
+                recovery = (
+                    transaction_dir or unmanaged_quarantine or backup_dir or staging_dir
+                )
                 detail = "; ".join(str(item) for item in rollback_errors)
                 raise RuntimeError(
                     f"{error}; rollback failed: {detail}; recovery data retained at {recovery}"
@@ -1074,6 +1137,8 @@ class RED4Engine(BaseEngine):
             shutil.rmtree(candidate, ignore_errors=True)
             if transaction_dir and transaction_finished:
                 shutil.rmtree(transaction_dir, ignore_errors=True)
+            if unmanaged_quarantine and transaction_finished:
+                shutil.rmtree(unmanaged_quarantine, ignore_errors=True)
         if backup_dir:
             shutil.rmtree(backup_dir, ignore_errors=True)
         for _, backup in retired_backups:
