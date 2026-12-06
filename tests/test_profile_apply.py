@@ -189,6 +189,6 @@ def test_staged_tree_with_symlink_still_deploys_and_undeploys(engine, tmp_path):
     os.symlink(real, staging / "archive/pc/mod/alias.archive")
     deploy_mod("cyberpunk_2077", "Mod0", engine.game_root)
     alias = engine.game_root / "archive/pc/mod/alias.archive"
-    assert alias.is_symlink() and alias.resolve() == real.resolve()
+    assert alias.read_text() == "r" and os.path.samefile(alias, real)
     undeploy_mod("cyberpunk_2077", "Mod0", engine.game_root)
     assert not alias.exists() and not alias.is_symlink()

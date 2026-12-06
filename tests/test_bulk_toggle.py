@@ -13,6 +13,11 @@ from lsmm.engines.bepinex import BepInExEngine
 from lsmm.engines.rimworld import RimWorldEngine
 
 
+def hard_linked(path: Path) -> bool:
+    """A deploy_mod deployment: a regular file sharing its staged inode."""
+    return path.is_file() and not path.is_symlink() and path.stat().st_nlink > 1
+
+
 class FakeEngine(BaseEngine):
     has_activation_toggle = True
     framework_name = "Loader"
@@ -228,7 +233,7 @@ def test_red4_disable_and_enable_all_compile_redmods_once(red4, tmp_path):
         result = set_all_mods_active(red4, True)
     assert sorted(result.changed) == ["Plain", "RedOne", "RedTwo"] and not result.failed
     compile_redmods.assert_called_once_with()
-    assert (red4.game_root / "mods/RedTwo/info.json").is_symlink()
+    assert hard_linked(red4.game_root / "mods/RedTwo/info.json")
 
 
 def test_red4_failed_compile_rolls_back_only_redmods(red4, tmp_path):
@@ -237,7 +242,7 @@ def test_red4_failed_compile_rolls_back_only_redmods(red4, tmp_path):
         result = set_all_mods_active(red4, False)
     assert result.changed == ["Plain"]
     assert sorted(result.failed) == ["RedOne", "RedTwo"]
-    assert (red4.game_root / "mods/RedOne/info.json").is_symlink()
+    assert hard_linked(red4.game_root / "mods/RedOne/info.json")
     assert not (red4.game_root / "archive/pc/mod/Plain.archive").exists()
 
 

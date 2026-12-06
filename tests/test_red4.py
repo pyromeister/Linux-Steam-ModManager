@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import zipfile
 from pathlib import Path
@@ -13,6 +14,11 @@ from lsmm.core import installer
 from lsmm.core.installer import ArchiveVariantsError, ConflictError
 from lsmm.core.config import load_profile
 from lsmm.engines.red4 import RED4Engine, merge_wine_dll_overrides
+
+
+def hard_linked(path: Path) -> bool:
+    """A deploy_mod deployment: a regular file sharing its staged inode."""
+    return path.is_file() and not path.is_symlink() and path.stat().st_nlink > 1
 
 
 @pytest.fixture()
@@ -72,7 +78,7 @@ def test_flat_file_routing(engine, tmp_path, source, destination):
     archive = make_zip(tmp_path / f"{source}.zip", {source: "data"})
     engine.install(archive, mod_name="FlatMod", staging=True)
     deployed = engine.game_root / destination
-    assert deployed.is_symlink()
+    assert hard_linked(deployed)
     assert deployed.read_text() == "data"
 
 
@@ -90,7 +96,7 @@ def test_canonical_game_root_tree_is_preserved_in_staging(engine, tmp_path):
         "bin/x64/plugins/cyber_engine_tweaks/mods/C/init.lua",
         "r6/scripts/test.reds",
     ):
-        assert (engine.game_root / rel).is_symlink()
+        assert hard_linked(engine.game_root / rel)
 
 
 def test_flat_cet_package_routes_companion_files_with_init_lua(engine, tmp_path):
@@ -122,7 +128,7 @@ def test_staged_enable_disable_uninstall_lifecycle(engine, tmp_path):
     archive = make_zip(tmp_path / "life.zip", {"life.archive": "x"})
     engine.install(archive, mod_name="Life", staging=True)
     deployed = engine.game_root / "archive/pc/mod/life.archive"
-    assert deployed.is_symlink()
+    assert hard_linked(deployed)
     assert engine.list_mods()[0]["active"] is True
 
     engine.disable_mod("Life")
@@ -130,7 +136,7 @@ def test_staged_enable_disable_uninstall_lifecycle(engine, tmp_path):
     assert engine.list_mods()[0]["active"] is False
 
     engine.enable_mod("Life")
-    assert deployed.is_symlink()
+    assert hard_linked(deployed)
     engine.uninstall("Life")
     assert not deployed.exists()
     assert not (tmp_path / "staging/cyberpunk_2077/Life").exists()
@@ -278,7 +284,7 @@ def test_redmod_install_and_activation_compile_deployed_state(engine, tmp_path):
     })
     with patch.object(engine, "compile_redmods") as compile_redmods:
         engine.install(archive, mod_name="RedMod", staging=True)
-        assert (engine.game_root / "mods/RedMod/info.json").is_symlink()
+        assert hard_linked(engine.game_root / "mods/RedMod/info.json")
         engine.disable_mod("RedMod")
         assert not (engine.game_root / "mods/RedMod/info.json").exists()
         engine.enable_mod("RedMod")
@@ -490,8 +496,8 @@ def test_force_install_replaces_managed_conflict(engine, tmp_path):
 
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     assert destination.read_text() == "second"
-    assert destination.resolve().is_relative_to(
-        tmp_path / "staging/cyberpunk_2077/Second"
+    assert os.path.samefile(
+        destination, tmp_path / "staging/cyberpunk_2077/Second/archive/pc/mod/shared.archive"
     )
 
 
@@ -505,7 +511,7 @@ def test_old_staged_owner_uninstall_preserves_forced_winner(engine, tmp_path):
 
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     assert destination.read_text() == "winner"
-    assert destination.is_symlink()
+    assert hard_linked(destination)
     assert "Second" in installer.load_manifest("cyberpunk_2077")
 
 
@@ -533,7 +539,7 @@ def test_copy_fallback_old_owner_uninstall_cannot_delete_identical_winner(
 ):
     first = make_zip(tmp_path / "copy-first.zip", {"shared.archive": "same"})
     second = make_zip(tmp_path / "copy-second.zip", {"shared.archive": "same"})
-    with patch("lsmm.core.staging.os.symlink", side_effect=OSError("no links")):
+    with patch("lsmm.core.staging.os.link", side_effect=OSError("no links")):
         engine.install(first, mod_name="First")
         engine.install(second, mod_name="Second", force=True)
 
@@ -549,7 +555,7 @@ def test_disabled_copy_fallback_claim_blocks_then_force_transfers_ownership(
 ):
     old = make_zip(tmp_path / "dormant-old.zip", {"shared.archive": "same"})
     winner = make_zip(tmp_path / "dormant-winner.zip", {"shared.archive": "same"})
-    with patch("lsmm.core.staging.os.symlink", side_effect=OSError("no links")):
+    with patch("lsmm.core.staging.os.link", side_effect=OSError("no links")):
         engine.install(old, mod_name="Old")
     engine.disable_mod("Old")
 
@@ -566,7 +572,7 @@ def test_disabled_copy_fallback_claim_blocks_then_force_transfers_ownership(
     assert old_source.read_text() == "same"
     assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
-    with patch("lsmm.core.staging.os.symlink", side_effect=OSError("no links")):
+    with patch("lsmm.core.staging.os.link", side_effect=OSError("no links")):
         engine.install(winner, mod_name="Winner", force=True)
 
     assert destination.read_text() == "same"
@@ -598,8 +604,8 @@ def test_same_name_reinstall_rejects_foreign_claim_on_own_active_deployment(
         engine.install(replacement, mod_name="Same", force=True)
 
     assert destination.read_text() == "original"
-    assert destination.resolve().is_relative_to(
-        tmp_path / "staging/cyberpunk_2077/Same"
+    assert os.path.samefile(
+        destination, tmp_path / "staging/cyberpunk_2077/Same/archive/pc/mod/shared.archive"
     )
     assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
@@ -618,7 +624,7 @@ def test_nonstaged_prior_owner_uninstall_cannot_remove_forced_winner(engine, tmp
     engine.uninstall("Legacy")
 
     assert destination.read_text() == "winner"
-    assert destination.is_symlink()
+    assert hard_linked(destination)
 
 
 def test_forced_backup_transfer_restores_original_when_winner_is_uninstalled(
@@ -680,7 +686,6 @@ def test_force_install_post_deploy_failure_restores_old_symlink_source_and_manif
     engine.install(first, mod_name="First")
     destination = engine.game_root / "archive/pc/mod/shared.archive"
     source = tmp_path / "staging/cyberpunk_2077/First/archive/pc/mod/shared.archive"
-    old_target = destination.readlink()
     manifest_before = installer.load_manifest("cyberpunk_2077")
 
     with patch("lsmm.engines.red4.record_install", side_effect=RuntimeError("manifest failed")):
@@ -688,8 +693,8 @@ def test_force_install_post_deploy_failure_restores_old_symlink_source_and_manif
             engine.install(second, mod_name="Second", force=True)
 
     assert source.read_text() == "old"
-    assert destination.is_symlink()
-    assert destination.readlink() == old_target
+    assert hard_linked(destination)
+    assert os.path.samefile(destination, source)
     assert destination.read_text() == "old"
     assert installer.load_manifest("cyberpunk_2077") == manifest_before
 
@@ -1228,11 +1233,17 @@ def test_force_prunes_resolved_staging_source_from_old_owner_manifest(engine, tm
     winner = make_zip(tmp_path / "prune-winner.zip", {"shared.archive": "winner"})
     engine.install(first, mod_name="First")
     old_source = tmp_path / "staging/cyberpunk_2077/First/archive/pc/mod/shared.archive"
-    assert str(old_source.resolve()) in installer.load_manifest("cyberpunk_2077")["First"]["files"]
+    destination = engine.game_root / "archive/pc/mod/shared.archive"
+    # Older LSMM versions recorded the resolved symlink target, the staged file.
+    manifest = installer.load_manifest("cyberpunk_2077")
+    manifest["First"]["files"].append(str(old_source.resolve()))
+    installer.save_manifest(manifest, "cyberpunk_2077")
 
     engine.install(winner, mod_name="Winner", force=True)
 
-    assert str(old_source.absolute()) not in installer.load_manifest("cyberpunk_2077")["First"]["files"]
+    files = installer.load_manifest("cyberpunk_2077")["First"]["files"]
+    assert str(old_source.absolute()) not in files
+    assert str(destination.absolute()) not in files
 
 
 def test_force_rejects_invalid_manifest_owner_before_filesystem_changes(engine, tmp_path):

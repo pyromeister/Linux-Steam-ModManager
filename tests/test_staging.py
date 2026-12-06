@@ -1,5 +1,6 @@
 """Tests for the staging directory system (lsmm.core.staging)."""
 
+import os
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -52,7 +53,7 @@ def test_stage_mod_creates_dir_tree(tmp_path, monkeypatch):
         assert (staging_dir / rel).exists()
 
 
-# ── ISC-27: deploy_mod + undeploy_mod roundtrip leaves no symlinks ────────────
+# ── ISC-27: deploy_mod + undeploy_mod roundtrip leaves no files behind ────────
 
 def test_deploy_undeploy_roundtrip(tmp_path, monkeypatch):
     staging_root = tmp_path / "staging"
@@ -69,12 +70,46 @@ def test_deploy_undeploy_roundtrip(tmp_path, monkeypatch):
     deployed = deploy_mod("skyrim", "MyMod", dest)
     assert len(deployed) == 1
     dst = deployed[0]
-    assert dst.is_symlink()
-    assert dst.resolve() == (staging_dir / "Textures" / "test.dds").resolve()
+    # A hard link: a regular file to Proton tools, sharing the staged inode.
+    assert dst.is_file() and not dst.is_symlink()
+    assert os.path.samefile(dst, staging_dir / "Textures" / "test.dds")
 
     undeploy_mod("skyrim", "MyMod", dest)
     assert not dst.exists()
     assert not dst.is_symlink()
+    assert (staging_dir / "Textures" / "test.dds").read_bytes() == b"data"
+
+
+def test_undeploy_removes_legacy_symlink_deploy(tmp_path, monkeypatch):
+    """Mods deployed as symlinks by older LSMM versions still undeploy."""
+    staging_root = tmp_path / "staging"
+    monkeypatch.setattr("lsmm.core.staging.STAGING_ROOT", staging_root)
+    staged = staging_root / "cp" / "OldMod" / "r6" / "scripts" / "a.reds"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("x")
+    dest = tmp_path / "game"
+    link = dest / "r6" / "scripts" / "a.reds"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(staged.resolve())
+
+    undeploy_mod("cp", "OldMod", dest)
+    assert not link.exists() and not link.is_symlink()
+    assert staged.exists()
+
+
+def test_redeploy_replaces_legacy_symlink_with_hard_link(tmp_path, monkeypatch):
+    staging_root = tmp_path / "staging"
+    monkeypatch.setattr("lsmm.core.staging.STAGING_ROOT", staging_root)
+    staged = staging_root / "cp" / "OldMod" / "init.lua"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("x")
+    dest = tmp_path / "game"
+    dest.mkdir()
+    (dest / "init.lua").symlink_to(staged.resolve())
+
+    deploy_mod("cp", "OldMod", dest)
+    assert not (dest / "init.lua").is_symlink()
+    assert os.path.samefile(dest / "init.lua", staged)
 
 
 # ── ISC-28: is_staged True after stage, False after remove_staged_mod ─────────
@@ -140,7 +175,7 @@ def test_undeploy_removes_copy_fallback(tmp_path, monkeypatch):
     dest = tmp_path / "game" / "Data"
     dest.mkdir(parents=True)
 
-    with patch("os.symlink", side_effect=OSError("cross-device")):
+    with patch("os.link", side_effect=OSError("cross-device")):
         deployed = deploy_mod("skyrim", "CopyMod", dest)
 
     dst = deployed[0]
@@ -161,7 +196,7 @@ def test_undeploy_copy_fallback_leaves_modified_file(tmp_path, monkeypatch):
     dest = tmp_path / "game" / "Data"
     dest.mkdir(parents=True)
 
-    with patch("os.symlink", side_effect=OSError("cross-device")):
+    with patch("os.link", side_effect=OSError("cross-device")):
         deployed = deploy_mod("skyrim", "CopyMod", dest)
 
     # Game (or user) modified the file after deploy
@@ -182,7 +217,7 @@ def test_undeploy_tolerates_already_deleted_copy_fallback(tmp_path, monkeypatch)
     dest = tmp_path / "game" / "Data"
     dest.mkdir(parents=True)
 
-    with patch("os.symlink", side_effect=OSError("cross-device")):
+    with patch("os.link", side_effect=OSError("cross-device")):
         deployed = deploy_mod("skyrim", "CopyMod", dest)
 
     deployed[0].unlink()  # already gone before undeploy
