@@ -600,7 +600,10 @@ class RED4Engine(BaseEngine):
         if destination.is_file() and expected.is_file():
             import filecmp
             try:
-                return filecmp.cmp(destination, expected, shallow=False)
+                # deploy_mod hard-links: the same inode needs no byte compare.
+                return os.path.samefile(destination, expected) or filecmp.cmp(
+                    destination, expected, shallow=False
+                )
             except OSError:
                 return False
         return False

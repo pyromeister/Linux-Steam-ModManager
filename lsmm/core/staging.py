@@ -2,8 +2,13 @@
 Staging directory system.
 
 Mods are extracted to ~/.local/share/lsmm/staging/<game>/<mod>/ instead of
-directly into the game folder. deploy_mod() symlinks (or copies) staged files
-into dest_root; undeploy_mod() reverses that.
+directly into the game folder. deploy_mod() hard-links (or copies) staged files
+into dest_root; undeploy_mod() reverses that, also for older symlink deploys.
+
+Files are hard-linked rather than symlinked because Windows tools running
+under Proton/Wine (redscript, Cyber Engine Tweaks, ...) may see a Unix
+symlink as a reparse point instead of a regular file and skip or reject it.
+A hard link is an ordinary file to every program.
 """
 
 import os
@@ -95,8 +100,8 @@ def staged_files(game_slug: str, mod_name: str) -> list[Path]:
 
 def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
     """
-    Symlink staged files into dest_root.
-    Falls back to copy per-file when os.symlink raises OSError (cross-filesystem).
+    Hard-link staged files into dest_root.
+    Falls back to copy per-file when os.link raises OSError (cross-filesystem).
     Returns list of deployed destination paths.
     """
     staging_dir = get_mod_staging_dir(game_slug, mod_name)
@@ -115,7 +120,7 @@ def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
         if dst.exists() or dst.is_symlink():
             dst.unlink()
         try:
-            os.symlink(src, dst)
+            os.link(src, dst)
         except OSError:
             shutil.copy2(src, dst)
         deployed.append(dst)
@@ -164,7 +169,10 @@ def undeploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> None:
         elif dst.is_file():
             staged = staging_dir / rel
             try:
-                if staged.exists() and filecmp.cmp(str(staged), str(dst), shallow=False):
+                if staged.exists() and (
+                    os.path.samefile(staged, dst)
+                    or filecmp.cmp(str(staged), str(dst), shallow=False)
+                ):
                     dst.unlink()
                     removed = True
             except OSError:
