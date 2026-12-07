@@ -162,10 +162,13 @@ def file_page_url(game_domain: str, mod_id: int, file_id: int | None = None) -> 
     return url
 
 
-def get_mod_files(game_domain: str, mod_id: int, api_key: str) -> list[dict]:
+def get_mod_files_data(game_domain: str, mod_id: int, api_key: str) -> dict:
     """
-    Fetch file list for a mod. Returns list of file dicts
-    (file_id, name, version, category_name, uploaded_timestamp, …).
+    Fetch files.json for a mod. Returns ``{"files": [...], "file_updates": [...]}``.
+
+    ``files`` are file dicts (file_id, name, version, category_name,
+    uploaded_timestamp, …); ``file_updates`` links old files to the files
+    that replaced them (old_file_id → new_file_id), as set by the author.
     """
     endpoint = f"{NEXUS_API_BASE}/games/{game_domain}/mods/{mod_id}/files.json"
     try:
@@ -174,24 +177,122 @@ def get_mod_files(game_domain: str, mod_id: int, api_key: str) -> list[dict]:
         body = e.read().decode(errors="replace")
         raise RuntimeError(f"Nexus API {e.code}: {body}") from e
 
-    files = data.get("files", [])
+    if not isinstance(data, dict):
+        data = {}
+    files = data.get("files") or []
     # Normalise: ensure file_id key exists
     for f in files:
         if "file_id" not in f and "id" in f:
             f["file_id"] = f["id"][0] if isinstance(f["id"], list) else f["id"]
-    return files
+    return {"files": files, "file_updates": data.get("file_updates") or []}
 
 
-def check_update(game_domain: str, mod_id: int, current_file_id: int, api_key: str) -> dict | None:
-    """Return newest main-file dict if a newer file exists, else None."""
-    files = get_mod_files(game_domain, mod_id, api_key)
-    main_files = [f for f in files if f.get("category_name") in ("MAIN", "Main")]
-    if not main_files:
+def get_mod_files(game_domain: str, mod_id: int, api_key: str) -> list[dict]:
+    """
+    Fetch file list for a mod. Returns list of file dicts
+    (file_id, name, version, category_name, uploaded_timestamp, …).
+    """
+    return get_mod_files_data(game_domain, mod_id, api_key)["files"]
+
+
+_MAIN_CATEGORIES = ("MAIN", "Main")
+
+
+def _as_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
         return None
-    newest = max(main_files, key=lambda f: f.get("uploaded_timestamp", 0))
-    if newest.get("file_id") != current_file_id:
-        return newest
-    return None
+
+
+def _follow_file_updates(start: int, file_updates: list, known: dict) -> int:
+    """Last file in the author's update chain from ``start`` that still exists."""
+    successor: dict[int, tuple] = {}
+    for link in file_updates or []:
+        old, new = _as_int(link.get("old_file_id")), _as_int(link.get("new_file_id"))
+        if old is None or new is None or old == new:
+            continue
+        ts = link.get("uploaded_timestamp") or 0
+        if old not in successor or ts >= successor[old][1]:
+            successor[old] = (new, ts)
+    current, seen = start, {start}
+    while current in successor:
+        nxt = successor[current][0]
+        if nxt in seen:
+            break
+        seen.add(nxt)
+        if nxt in known:
+            start = nxt
+        current = nxt
+    return start
+
+
+def _is_numeric_version(v: str) -> bool:
+    parts = str(v).strip().lstrip("vV").split(".")
+    return bool(parts) and all(p.isdigit() for p in parts)
+
+
+def _not_newer(candidate: str, installed: str) -> bool:
+    """True if ``candidate`` is clearly not newer than ``installed``."""
+    if not candidate or not installed:
+        return False
+    a, b = str(candidate).strip(), str(installed).strip()
+    if a == b:
+        return True
+    if _is_numeric_version(a) and _is_numeric_version(b):
+        return version_key(a.lstrip("vV")) <= version_key(b.lstrip("vV"))
+    return False
+
+
+def check_update(game_domain: str, mod_id: int, current_file_id, api_key: str,
+                 current_version: str = "") -> dict | None:
+    """Return the file that replaces the installed one, or None.
+
+    Only real updates count. A mod with several MAIN files (variants such as
+    resolutions or editions) does not report the most recently uploaded
+    variant as an update of another one:
+
+    1. The author's update chain (``file_updates``) from the installed file
+       is followed first.
+    2. Without a chain, a newer MAIN file with the same name as the installed
+       file counts as its update.
+    3. If the installed file is gone or was moved out of MAIN and the mod
+       has exactly one MAIN file left, that one is the update.
+
+    An unknown installed file ID never reports an update, and neither does a
+    candidate whose version is the same as (or older than) ``current_version``.
+    """
+    current = _as_int(current_file_id)
+    if current is None:
+        return None
+    data = get_mod_files_data(game_domain, mod_id, api_key)
+    files = [f for f in data["files"] if _as_int(f.get("file_id")) is not None]
+    by_id = {_as_int(f["file_id"]): f for f in files}
+    main_files = [f for f in files if f.get("category_name") in _MAIN_CATEGORIES]
+
+    candidate = None
+    newest = _follow_file_updates(current, data["file_updates"], by_id)
+    if newest != current:
+        candidate = by_id[newest]
+    else:
+        installed = by_id.get(current)
+        if installed is not None:
+            ts = installed.get("uploaded_timestamp") or 0
+            same = [f for f in main_files
+                    if f.get("name") == installed.get("name")
+                    and (f.get("uploaded_timestamp") or 0) > ts]
+            if same:
+                candidate = max(same, key=lambda f: f.get("uploaded_timestamp") or 0)
+            elif installed.get("category_name") not in _MAIN_CATEGORIES and len(main_files) == 1:
+                candidate = main_files[0]
+        elif len(main_files) == 1:
+            candidate = main_files[0]
+
+    if candidate is None or _as_int(candidate.get("file_id")) == current:
+        return None
+    if _not_newer(candidate.get("version") or "", current_version or ""):
+        return None
+    return candidate
 
 
 def version_key(v: str) -> list:

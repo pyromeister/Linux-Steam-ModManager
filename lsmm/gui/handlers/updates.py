@@ -5,7 +5,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import GLib
 
-from lsmm.core.desktop import open_uri
 from lsmm.core.activity import ACTIVITY, OK
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
 
@@ -26,10 +25,14 @@ def do_check_updates(window, api_key: str):
             if entry.get("game") not in (None, game_slug):
                 continue
             nx = entry.get("nexus")
-            if not nx or not nx.get("game_domain"):
+            if not nx or not nx.get("game_domain") or not nx.get("mod_id"):
+                continue
+            if not nx.get("file_id"):
+                # Without the installed file we can't tell what is newer.
                 continue
             try:
-                latest = check_update(nx["game_domain"], nx["mod_id"], nx["file_id"], api_key)
+                latest = check_update(nx["game_domain"], nx["mod_id"], nx["file_id"], api_key,
+                                      current_version=nx.get("version") or "")
                 if latest:
                     updates.append((
                         mod_name,
@@ -50,10 +53,19 @@ def do_check_updates(window, api_key: str):
 
 
 def update_all_async(window, updates: list):
+    """Update exactly the given mods (the rows ticked in the update dialog).
+
+    Premium accounts download one mod after the other. Free accounts may not
+    request download links, so instead of opening every Nexus page at once the
+    mods go through the step-by-step guide: one page, one click on
+    "Mod Manager Download", the update is installed, then the next page.
+    """
     from lsmm.core.installer import ensure_archive_suffix
+    from lsmm.core import nexus
     from lsmm.core.nexus import get_download_link, download_file, nxm_archive_filename
 
     api_key = get_nexus_api_key()
+    updates = list(updates)
 
     def run():
         from lsmm.gui.handlers.install import replace_mod, report_failure
@@ -61,18 +73,29 @@ def update_all_async(window, updates: list):
         browser_mods = []
         updated = 0
         failed = 0
-        for mod_name, _old_fid, new_ver, game_domain, mod_id, new_file_id, *_ in updates:
+        try:
+            premium = nexus.is_premium(api_key)
+        except Exception:
+            premium = None  # unknown: try the API, fall back to the browser on 403
+
+        total = len(updates)
+        for index, row in enumerate(updates, start=1):
+            mod_name, _old_fid, new_ver, game_domain, mod_id, new_file_id, *_ = row
+            if premium is False:
+                browser_mods.append(row)
+                continue
             nxm = {"game_domain": game_domain, "mod_id": mod_id, "file_id": new_file_id}
             try:
-                GLib.idle_add(window.status_label.set_text, f"Updating {mod_name}…")
+                GLib.idle_add(window.status_label.set_text,
+                              update_status(index, total, mod_name))
                 dl_url = get_download_link(nxm, api_key)
                 filename = nxm_archive_filename(dl_url, nxm)
                 slug = window._game_slug or "unknown"
                 dest = ARCHIVES_DIR / slug / filename
 
-                def on_progress(downloaded, total):
-                    if total > 0:
-                        GLib.idle_add(window._progress_set, downloaded / total)
+                def on_progress(downloaded, total_bytes):
+                    if total_bytes > 0:
+                        GLib.idle_add(window._progress_set, downloaded / total_bytes)
 
                 GLib.idle_add(window._progress_set, 0.0)
                 download_file(dl_url, dest, on_progress=on_progress)
@@ -87,28 +110,51 @@ def update_all_async(window, updates: list):
                 updated += 1
             except Exception as e:
                 if "403" in str(e):
-                    browser_mods.append((game_domain, mod_id, mod_name))
+                    browser_mods.append(row)
                 else:
                     failed += 1
                     report_failure(window, "Update", mod_name, e,
                                    f"Update failed for {mod_name}: {e}")
 
-        if browser_mods:
-            GLib.idle_add(
-                window._toast,
-                f"Free account: opening {len(browser_mods)} mod page(s) in browser…",
-            )
-            for game_domain, mod_id, _name in browser_mods:
-                url = f"https://www.nexusmods.com/{game_domain}/mods/{mod_id}"
-                GLib.idle_add(open_uri, url)
-
         GLib.idle_add(window._progress_done)
         GLib.idle_add(window.status_label.set_text, "Ready")
         GLib.idle_add(window._refresh_all)
-        if not browser_mods:
+        if browser_mods:
+            GLib.idle_add(start_browser_updates, window, browser_mods, api_key)
+        else:
             GLib.idle_add(window._toast, update_summary(updated, failed))
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def browser_update_mods(rows: list) -> list[dict]:
+    """Update rows as entries for the step-by-step guide (one per Nexus mod)."""
+    mods, seen = [], set()
+    for mod_name, _old_fid, _new_ver, game_domain, mod_id, new_file_id, *_ in rows:
+        key = (game_domain, int(mod_id))
+        if key in seen:
+            continue
+        seen.add(key)
+        mods.append({"game_domain": game_domain, "mod_id": int(mod_id),
+                     "file_id": new_file_id, "name": mod_name})
+    return mods
+
+
+def start_browser_updates(window, rows: list, api_key: str):
+    """Walk a free account through the updates, one Nexus page at a time."""
+    from lsmm.gui.handlers import nxm
+
+    mods = browser_update_mods(rows)
+    for mod_name, _old, _ver, game_domain, mod_id, *_ in rows:
+        nxm.expect_update(game_domain, mod_id, mod_name)
+    if not mods:
+        return None
+    from lsmm.gui.dialogs import modpack_guide
+    return modpack_guide.start(window, mods, mods[0]["game_domain"], api_key, kind="update")
+
+
+def update_status(index: int, total: int, mod_name: str) -> str:
+    return f"Updating {index}/{total}: {mod_name}…"
 
 
 def update_summary(updated: int, failed: int) -> str:

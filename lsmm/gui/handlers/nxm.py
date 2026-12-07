@@ -32,6 +32,9 @@ _running = False
 # Called as listener(window, nxm, ok) after every job, on the worker thread.
 _LISTENERS: list = []
 _sleep = time.sleep
+# (game_domain, mod_id) -> installed mod name, for updates downloaded through
+# the browser: such a download replaces the mod instead of installing a copy.
+_UPDATE_TARGETS: dict = {}
 
 
 def _glib():
@@ -50,6 +53,31 @@ def _report(window, nxm: dict, exc: BaseException, message: str) -> None:
     """Record a failed download and show a toast with a "Details" button."""
     entry = ACTIVITY.add("Download", _target(nxm), ERROR, exc=exc, game=window._game_slug)
     _glib().idle_add(window._toast_details, message, entry)
+
+
+def expect_update(game_domain: str, mod_id, mod_name: str) -> None:
+    """The next download of this Nexus mod updates ``mod_name`` in place."""
+    with _LOCK:
+        _UPDATE_TARGETS[(str(game_domain), int(mod_id))] = mod_name
+
+
+def _take_update_target(window, nxm: dict) -> str | None:
+    """Installed mod that this download updates, if one is expected and still there."""
+    from lsmm.core.installer import load_manifest
+    try:
+        key = (str(nxm.get("game_domain")), int(nxm.get("mod_id")))
+    except (TypeError, ValueError):
+        return None
+    with _LOCK:
+        mod_name = _UPDATE_TARGETS.pop(key, None)
+    if mod_name is None:
+        return None
+    try:
+        if mod_name in load_manifest(window.engine.game_slug):
+            return mod_name
+    except Exception:
+        logger.exception("Could not read the manifest for update of %s", mod_name)
+    return None
 
 
 # ── Queue ────────────────────────────────────────────────────────────────────
@@ -201,6 +229,19 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
             for key in ("version", "size_kb", "uploaded_timestamp"):
                 if file_entry.get(key) is not None:
                     nexus_meta[key] = file_entry[key]
+        update_of = _take_update_target(window, nxm)
+        if update_of is not None:
+            from lsmm.gui.handlers.install import replace_mod
+            replace_mod(window, window.engine, update_of, dest, nexus_meta)
+            finish()
+            GLib.idle_add(window._refresh_all)
+            version = nexus_meta.get("version")
+            ACTIVITY.add("Update", update_of, OK,
+                         f"Updated to {version}" if version else "Updated from Nexus",
+                         game=window._game_slug)
+            GLib.idle_add(window._toast, f"Updated: {update_of}")
+            return True
+
         from lsmm.gui.handlers.install import InstallCancelled, ask_fomod, install_with_choices
         kwargs = {"nexus_meta": nexus_meta}
         fomod_config = detect_fomod(dest)

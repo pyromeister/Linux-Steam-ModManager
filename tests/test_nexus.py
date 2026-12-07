@@ -9,6 +9,7 @@ from lsmm.core.nexus import (
     parse_nxm,
     get_download_link,
     get_mod_files,
+    get_mod_files_data,
     check_update,
     fetch_collection,
     md5_file,
@@ -156,28 +157,118 @@ class TestGetModFiles:
 
 
 class TestCheckUpdate:
-    def _file(self, file_id, ts):
-        return {"file_id": file_id, "name": "main.zip",
-                "category_name": "MAIN", "uploaded_timestamp": ts}
+    def _file(self, file_id, ts, name="main.zip", category="MAIN", version=None):
+        f = {"file_id": file_id, "name": name,
+             "category_name": category, "uploaded_timestamp": ts}
+        if version is not None:
+            f["version"] = version
+        return f
 
-    def test_returns_newer_file(self):
-        with patch("lsmm.core.nexus.get_mod_files") as mock_gmf:
-            mock_gmf.return_value = [self._file(1, 1000), self._file(2, 2000)]
-            result = check_update("skyrimspecialedition", 1, current_file_id=1, api_key="k")
+    def _check(self, files, current, file_updates=None, version=""):
+        with patch("lsmm.core.nexus.get_mod_files_data") as mock_data:
+            mock_data.return_value = {"files": files, "file_updates": file_updates or []}
+            return check_update("skyrimspecialedition", 1, current_file_id=current,
+                                api_key="k", current_version=version)
+
+    def test_returns_newer_file_with_same_name(self):
+        result = self._check([self._file(1, 1000), self._file(2, 2000)], current=1)
         assert result["file_id"] == 2
 
     def test_returns_none_when_already_newest(self):
-        with patch("lsmm.core.nexus.get_mod_files") as mock_gmf:
-            mock_gmf.return_value = [self._file(2, 2000)]
-            result = check_update("skyrimspecialedition", 1, current_file_id=2, api_key="k")
-        assert result is None
+        assert self._check([self._file(2, 2000)], current=2) is None
 
     def test_returns_none_when_no_main_files(self):
-        with patch("lsmm.core.nexus.get_mod_files") as mock_gmf:
-            mock_gmf.return_value = [{"file_id": 1, "category_name": "OPTIONAL",
-                                      "uploaded_timestamp": 9999}]
-            result = check_update("skyrimspecialedition", 1, current_file_id=1, api_key="k")
-        assert result is None
+        files = [self._file(1, 9999, category="OPTIONAL")]
+        assert self._check(files, current=1) is None
+
+    def test_other_main_variant_is_not_an_update(self):
+        # Issue #146: several MAIN files (variants); the newest upload is a
+        # different variant, not an update of the installed one.
+        files = [self._file(1, 1000, name="Textures 2K"),
+                 self._file(2, 2000, name="Textures 4K"),
+                 self._file(3, 3000, name="Textures 8K")]
+        assert self._check(files, current=1) is None
+        assert self._check(files, current=2) is None
+
+    def test_variant_gets_its_own_update(self):
+        files = [self._file(1, 1000, name="Textures 2K", category="OLD_VERSION"),
+                 self._file(2, 2000, name="Textures 4K"),
+                 self._file(3, 3000, name="Textures 2K")]
+        assert self._check(files, current=1)["file_id"] == 3
+        assert self._check(files, current=2) is None
+
+    def test_follows_author_update_chain(self):
+        files = [self._file(1, 1000, name="Main A", category="OLD_VERSION"),
+                 self._file(2, 2000, name="Main B", category="OLD_VERSION"),
+                 self._file(3, 3000, name="Main C"),
+                 self._file(9, 9000, name="Other variant")]
+        chain = [{"old_file_id": 1, "new_file_id": 2, "uploaded_timestamp": 2000},
+                 {"old_file_id": 2, "new_file_id": 3, "uploaded_timestamp": 3000}]
+        assert self._check(files, current=1, file_updates=chain)["file_id"] == 3
+        assert self._check(files, current=3, file_updates=chain) is None
+
+    def test_chain_ending_in_deleted_file_stops_at_last_existing(self):
+        files = [self._file(1, 1000, category="OLD_VERSION"), self._file(2, 2000, name="B")]
+        chain = [{"old_file_id": 1, "new_file_id": 2}, {"old_file_id": 2, "new_file_id": 7}]
+        assert self._check(files, current=1, file_updates=chain)["file_id"] == 2
+
+    def test_chain_loop_does_not_hang(self):
+        files = [self._file(1, 1000, name="A"), self._file(2, 2000, name="B")]
+        chain = [{"old_file_id": 1, "new_file_id": 2}, {"old_file_id": 2, "new_file_id": 1}]
+        assert self._check(files, current=1, file_updates=chain)["file_id"] == 2
+
+    def test_missing_installed_file_id_is_never_an_update(self):
+        files = [self._file(2, 2000)]
+        assert self._check(files, current=None) is None
+        assert self._check(files, current="") is None
+
+    def test_installed_file_gone_with_one_main_left(self):
+        assert self._check([self._file(5, 5000)], current=1)["file_id"] == 5
+
+    def test_installed_file_gone_with_several_mains_is_unclear(self):
+        files = [self._file(5, 5000, name="A"), self._file(6, 6000, name="B")]
+        assert self._check(files, current=1) is None
+
+    def test_old_version_with_single_main_left(self):
+        files = [self._file(1, 1000, name="Old name", category="OLD_VERSION"),
+                 self._file(2, 2000, name="New name")]
+        assert self._check(files, current=1)["file_id"] == 2
+
+    def test_string_file_id_from_manifest(self):
+        assert self._check([self._file(2, 2000)], current="2") is None
+
+    def test_same_version_is_not_an_update(self):
+        files = [self._file(1, 1000, version="1.2"), self._file(2, 2000, version="1.2")]
+        assert self._check(files, current=1, version="1.2") is None
+
+    def test_older_numeric_version_is_not_an_update(self):
+        files = [self._file(1, 1000, version="2.0"), self._file(2, 2000, version="1.9")]
+        assert self._check(files, current=1, version="2.0") is None
+
+    def test_newer_version_is_an_update(self):
+        files = [self._file(1, 1000, version="1.2"), self._file(2, 2000, version="1.10")]
+        assert self._check(files, current=1, version="1.2")["file_id"] == 2
+
+    def test_non_numeric_versions_do_not_block(self):
+        files = [self._file(1, 1000, version="beta"), self._file(2, 2000, version="rc1")]
+        assert self._check(files, current=1, version="beta")["file_id"] == 2
+
+
+class TestGetModFilesData:
+    def test_returns_files_and_updates(self):
+        payload = {"files": [{"id": [3, 0], "name": "a"}],
+                   "file_updates": [{"old_file_id": 1, "new_file_id": 3}]}
+        with patch("lsmm.core.nexus.net.request") as mock_req:
+            mock_req.return_value = json.dumps(payload)
+            data = get_mod_files_data("skyrimspecialedition", 1, "apikey")
+        assert data["files"][0]["file_id"] == 3
+        assert data["file_updates"] == payload["file_updates"]
+
+    def test_missing_keys_give_empty_lists(self):
+        with patch("lsmm.core.nexus.net.request") as mock_req:
+            mock_req.return_value = json.dumps({})
+            data = get_mod_files_data("skyrimspecialedition", 1, "apikey")
+        assert data == {"files": [], "file_updates": []}
 
 
 class TestFetchCollection:

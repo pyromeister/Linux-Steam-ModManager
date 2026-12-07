@@ -94,6 +94,16 @@ def _fetch_and_confirm(parent, row_data, api_key: str, on_confirm):
     threading.Thread(target=fetch, daemon=True).start()
 
 
+def update_all_label(count: int) -> str:
+    """Label of the dialog's bulk button; says exactly how many mods it touches."""
+    return f"Update {count} Mod" if count == 1 else f"Update {count} Mods"
+
+
+def selected_updates(updates: list, selected: list) -> list:
+    """The update rows whose checkbox is ticked, in dialog order."""
+    return [row for row, on in zip(updates, selected) if on]
+
+
 def show_update_results(window, updates: list, errors: list):
     if not updates and not errors:
         window._toast("All Nexus mods are up to date")
@@ -116,11 +126,22 @@ def show_update_results(window, updates: list, errors: list):
     from lsmm.core.config import get_nexus_api_key
     api_key = get_nexus_api_key()
 
-    for row_data in updates:
+    updates = list(updates)
+    selected = [True] * len(updates)
+
+    for index, row_data in enumerate(updates):
         name, new_ver = row_data[0], row_data[2]
+        installed = row_data[6] if len(row_data) > 6 else ""
         row = Adw.ActionRow()
         row.set_title(name)
-        row.set_subtitle(f"→  {new_ver}")
+        row.set_subtitle(f"{installed}  →  {new_ver}" if installed else f"→  {new_ver}")
+
+        check = Gtk.CheckButton()
+        check.set_active(True)
+        check.set_valign(Gtk.Align.CENTER)
+        check.set_tooltip_text("Include in the bulk update")
+        row.add_prefix(check)
+        row.set_activatable_widget(check)
 
         update_btn = Gtk.Button(label="Update")
         update_btn.set_valign(Gtk.Align.CENTER)
@@ -139,6 +160,14 @@ def show_update_results(window, updates: list, errors: list):
         row.add_suffix(update_btn)
         list_box.append(row)
 
+        def on_toggled(btn, i=index):
+            selected[i] = btn.get_active()
+            count = sum(selected)
+            dialog.set_response_label("update_all", update_all_label(count))
+            dialog.set_response_enabled("update_all", count > 0)
+
+        check.connect("toggled", on_toggled)
+
     if errors:
         for err in errors:
             row = Adw.ActionRow()
@@ -153,13 +182,15 @@ def show_update_results(window, updates: list, errors: list):
     dialog.set_default_response("close")
 
     if updates:
-        dialog.add_response("update_all", "Update All")
+        dialog.add_response("update_all", update_all_label(len(updates)))
         dialog.set_response_appearance("update_all", Adw.ResponseAppearance.SUGGESTED)
 
         def on_response(_d, response):
             if response == "update_all":
-                from lsmm.gui.handlers.updates import update_all_async
-                update_all_async(window, updates)
+                chosen = selected_updates(updates, selected)
+                if chosen:
+                    from lsmm.gui.handlers.updates import update_all_async
+                    update_all_async(window, chosen)
 
         dialog.connect("response", on_response)
 
