@@ -10,19 +10,23 @@ from lsmm.gui.handlers import modpack
 SCAN_SECONDS = 3
 
 
-def start(window, mods: list, game_domain: str, api_key: str):
-    """Start the guided flow and show its window. Returns the session."""
-    guide = _GuideWindow(window)
+def start(window, mods: list, game_domain: str, api_key: str, kind: str = "modpack"):
+    """Start the guided flow and show its window. Returns the session.
+
+    ``kind`` is "modpack" (install missing mods) or "update" (install newer files).
+    """
+    guide = _GuideWindow(window, kind)
     session = modpack.start_guided(window, mods, game_domain, api_key,
-                                   on_update=lambda s: GLib.idle_add(guide.refresh, s))
+                                   on_update=lambda s: GLib.idle_add(guide.refresh, s), kind=kind)
     guide.attach(session)
     return session
 
 
 class _GuideWindow(Adw.Window):
-    def __init__(self, parent):
+    def __init__(self, parent, kind: str = "modpack"):
         super().__init__(transient_for=parent, modal=False)
-        self.set_title("Modpack Step by Step")
+        self.kind = kind
+        self.set_title("Update Step by Step" if kind == "update" else "Modpack Step by Step")
         self.set_default_size(420, -1)
         self.set_resizable(False)
         self.session = None
@@ -46,7 +50,8 @@ class _GuideWindow(Adw.Window):
         hint.add_css_class("dim-label")
         hint.set_text(
             "On Nexus, click “Mod Manager Download” (free accounts: then “Slow download”). "
-            "LSMM installs it and opens the next mod. A manual download saved to "
+            f"LSMM {'updates' if kind == 'update' else 'installs'} it and opens the next mod. "
+            "A manual download saved to "
             f"{self._folder} is picked up as well."
         )
         box.append(hint)
@@ -88,7 +93,8 @@ class _GuideWindow(Adw.Window):
         if not session.active:
             self.destroy()
             return GLib.SOURCE_REMOVE
-        self.progress.set_text(f"Mod {session.position} of {session.total} · {session.done} installed")
+        verb = "updated" if self.kind == "update" else "installed"
+        self.progress.set_text(f"Mod {session.position} of {session.total} · {session.done} {verb}")
         self.name.set_text((session.current or {}).get("name") or "")
         return GLib.SOURCE_REMOVE
 

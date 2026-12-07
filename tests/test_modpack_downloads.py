@@ -412,3 +412,63 @@ def test_downloads_dir_falls_back_to_home(monkeypatch, tmp_path):
 ])
 def test_mod_id_from_nexus_filename(name, mod_id):
     assert modpack.nexus_mod_id_from_filename(name) == mod_id
+
+
+# ── Updates through the browser (issue #146) ────────────────────────────────
+
+@pytest.fixture()
+def update_targets(monkeypatch):
+    """Installed mods by name; replace_mod calls are recorded."""
+    from lsmm.gui.handlers import install
+    installed = {"Cool Mod": {}, "Other Mod": {}}
+    replaced = []
+    monkeypatch.setattr("lsmm.core.installer.load_manifest", lambda slug: installed)
+    monkeypatch.setattr(install, "replace_mod",
+                        lambda w, e, name, dest, meta: replaced.append((name, meta["file_id"])))
+    yield installed, replaced
+    handler._UPDATE_TARGETS.clear()
+
+
+def test_expected_update_replaces_the_installed_mod(fake_nexus, window, monkeypatch, update_targets):
+    _installed, replaced = update_targets
+    monkeypatch.setattr(handler.threading, "Thread", SyncThread)
+    handler.expect_update("stardewvalley", 1, "Cool Mod")
+    handler.do_nxm_import(window, URL.format(mod=1, file=11), "key")
+    assert replaced == [("Cool Mod", 11)]
+    window.engine.install.assert_not_called()
+    assert toasts(window)[-1] == "Updated: Cool Mod"
+    # Only once: the next download of that mod installs normally.
+    handler.do_nxm_import(window, URL.format(mod=1, file=12), "key")
+    assert installed_mod_ids(window) == [1]
+
+
+def test_expected_update_of_a_removed_mod_installs_normally(fake_nexus, window, monkeypatch, update_targets):
+    installed, replaced = update_targets
+    monkeypatch.setattr(handler.threading, "Thread", SyncThread)
+    handler.expect_update("stardewvalley", 1, "Gone Mod")
+    handler.do_nxm_import(window, URL.format(mod=1, file=11), "key")
+    assert replaced == []
+    assert installed_mod_ids(window) == [1]
+
+
+def test_update_guide_opens_one_page_at_a_time(fake_nexus, window, monkeypatch, opened, update_targets):
+    _installed, replaced = update_targets
+    monkeypatch.setattr(handler.threading, "Thread", SyncThread)
+    mods = [{"mod_id": 1, "file_id": 11, "name": "Cool Mod"},
+            {"mod_id": 2, "file_id": 21, "name": "Other Mod"}]
+    handler.expect_update("stardewvalley", 1, "Cool Mod")
+    handler.expect_update("stardewvalley", 2, "Other Mod")
+    modpack.start_guided(window, mods, "stardewvalley", kind="update")
+    assert len(opened) == 1 and opened[0].endswith("/mods/1?tab=files&file_id=11&nmm=1")
+
+    handler.do_nxm_import(window, URL.format(mod=1, file=11), "key")
+    assert len(opened) == 2 and opened[-1].endswith("/mods/2?tab=files&file_id=21&nmm=1")
+    handler.do_nxm_import(window, URL.format(mod=2, file=21), "key")
+    assert replaced == [("Cool Mod", 11), ("Other Mod", 21)]
+    assert toasts(window)[-1] == "Updates complete — all selected mods are updated"
+
+
+def test_update_guide_wording_for_skipped_mods(window):
+    session = modpack.GuidedSession(window, [], "stardewvalley", kind="update")
+    session.skipped = [{"mod_id": 1}]
+    assert session.finished_text() == "Updates done — 1 skipped mod(s) not updated"

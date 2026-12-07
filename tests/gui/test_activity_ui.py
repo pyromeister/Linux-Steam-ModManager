@@ -114,6 +114,7 @@ def update_env(monkeypatch, tmp_path):
     monkeypatch.setattr(nexus, "nxm_archive_filename", lambda url, nxm: f"mod-{nxm['file_id']}.zip")
     monkeypatch.setattr(nexus, "download_file", lambda url, dest, on_progress=None: None)
     monkeypatch.setattr("lsmm.core.installer.ensure_archive_suffix", lambda p: p)
+    monkeypatch.setattr(nexus, "is_premium", lambda key: True)
     replaced = []
     monkeypatch.setattr(install_handler, "replace_mod",
                         lambda w, e, name, dest, meta: replaced.append((name, dest.name, meta)))
@@ -155,3 +156,113 @@ def test_update_summary_wording():
     assert updates.update_summary(0, 0) == "Nothing updated"
     assert updates.update_summary(3, 0) == "All mods updated"
     assert updates.update_summary(1, 2) == "Updated 1/3 — 2 failed"
+
+
+def test_update_status_counts_progress(update_env):
+    win, _replaced = update_env
+    updates.update_all_async(win, [_update("A", "2", 2), _update("B", "3", 3)])
+    texts = [c.args[0] for c in win.status_label.set_text.call_args_list]
+    assert "Updating 1/2: A…" in texts and "Updating 2/2: B…" in texts
+
+
+# ── issue #146: free accounts, one Nexus page at a time ─────────────────────
+
+@pytest.fixture()
+def guide_calls(monkeypatch):
+    from lsmm.gui.dialogs import modpack_guide
+    from lsmm.gui.handlers import nxm
+    calls = []
+    monkeypatch.setattr(modpack_guide, "start",
+                        lambda win, mods, domain, key, kind="modpack": calls.append((mods, kind)))
+    opened = []
+    monkeypatch.setattr("lsmm.core.desktop.open_uri", lambda uri: opened.append(uri) or True)
+    yield calls, opened
+    nxm._UPDATE_TARGETS.clear()
+
+
+def test_free_account_uses_step_by_step_instead_of_many_tabs(update_env, monkeypatch, guide_calls):
+    from lsmm.core import nexus
+    from lsmm.gui.handlers import nxm
+    win, replaced = update_env
+    calls, opened = guide_calls
+    monkeypatch.setattr(nexus, "is_premium", lambda key: False)
+    link = MagicMock()
+    monkeypatch.setattr(nexus, "get_download_link", link)
+
+    rows = [_update(f"Mod {i}", "2", 100 + i) for i in range(20)]
+    rows = [(r[0], r[1], r[2], r[3], i + 1, r[5], r[6]) for i, r in enumerate(rows)]
+    updates.update_all_async(win, rows)
+
+    link.assert_not_called()  # no 403 round trip per mod
+    assert replaced == [] and opened == []
+    assert len(calls) == 1
+    mods, kind = calls[0]
+    assert kind == "update" and len(mods) == 20
+    assert mods[0] == {"game_domain": "skyrimspecialedition", "mod_id": 1,
+                       "file_id": 100, "name": "Mod 0"}
+    assert nxm._UPDATE_TARGETS[("skyrimspecialedition", 1)] == "Mod 0"
+
+
+def test_403_falls_back_to_step_by_step(update_env, monkeypatch, guide_calls):
+    from lsmm.core import nexus
+    win, replaced = update_env
+    calls, opened = guide_calls
+    monkeypatch.setattr(nexus, "is_premium", MagicMock(side_effect=RuntimeError("offline")))
+    monkeypatch.setattr(nexus, "get_download_link",
+                        MagicMock(side_effect=RuntimeError("Nexus API 403: premium only")))
+    updates.update_all_async(win, [_update("A", "2", 2)])
+    assert opened == [] and len(calls) == 1
+    assert calls[0][0][0]["name"] == "A"
+
+
+def test_browser_update_mods_one_entry_per_nexus_mod():
+    rows = [("A", "1", "2", "dom", 5, 50, ""), ("A copy", "1", "2", "dom", 5, 50, ""),
+            ("B", "1", "2", "dom", 6, 60, "")]
+    assert [m["name"] for m in updates.browser_update_mods(rows)] == ["A", "B"]
+
+
+# ── issue #146: the dialog updates exactly the ticked rows ──────────────────
+
+def test_update_dialog_updates_only_ticked_rows(monkeypatch):
+    from lsmm.gui.dialogs import update_results
+    monkeypatch.setattr("lsmm.core.config.get_nexus_api_key", lambda: "key")
+    chosen = []
+    monkeypatch.setattr(updates, "update_all_async", lambda win, rows: chosen.append(rows))
+    presented = []
+    monkeypatch.setattr(Adw.MessageDialog, "present", lambda self: presented.append(self))
+
+    window = Gtk.Window()
+    rows = [_update("A", "2", 2), _update("B", "3", 3), _update("C", "4", 4)]
+    update_results.show_update_results(window, rows, [])
+    dialog = presented[0]
+    assert dialog.get_heading() == "Updates available: 3"
+    assert dialog.get_response_label("update_all") == "Update 3 Mods"
+
+    list_box = dialog.get_extra_child().get_child().get_child()
+    checks = []
+    row = list_box.get_first_child()
+    while row is not None:
+        checks.append(_find_check(row))
+        row = row.get_next_sibling()
+    checks[1].set_active(False)
+    assert dialog.get_response_label("update_all") == "Update 2 Mods"
+    checks[0].set_active(False)
+    checks[2].set_active(False)
+    assert not dialog.get_response_enabled("update_all")
+    checks[2].set_active(True)
+    assert dialog.get_response_label("update_all") == "Update 1 Mod"
+
+    dialog.emit("response", "update_all")
+    assert [r[0] for r in chosen[0]] == ["C"]
+
+
+def _find_check(widget):
+    if isinstance(widget, Gtk.CheckButton):
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        found = _find_check(child)
+        if found is not None:
+            return found
+        child = child.get_next_sibling()
+    return None

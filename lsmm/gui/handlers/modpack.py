@@ -66,8 +66,11 @@ def missing_mods(collection_mods: list[dict], installed_ids: set, include_option
 class GuidedSession:
     """Walks a free account through the missing files, one website click each."""
 
-    def __init__(self, window, mods: list[dict], game_domain: str, api_key: str = ""):
+    def __init__(self, window, mods: list[dict], game_domain: str, api_key: str = "",
+                 kind: str = "modpack"):
         self.window = window
+        # "modpack" installs missing mods, "update" installs newer files.
+        self.kind = kind
         self.game_domain = game_domain
         self.api_key = api_key
         self.remaining = list(mods)
@@ -172,21 +175,27 @@ class GuidedSession:
         if not self.remaining:
             self.current = None
             self.stop()
-            if self.skipped:
-                GLib.idle_add(self.window._toast,
-                              f"Modpack done — {len(self.skipped)} skipped mod(s) still missing")
-            else:
-                GLib.idle_add(self.window._toast, "Modpack complete — all missing mods are installed")
+            GLib.idle_add(self.window._toast, self.finished_text())
             return
         self.current = self.remaining[0]
         self._open_current()
+
+    def finished_text(self) -> str:
+        n = len(self.skipped)
+        if self.kind == "update":
+            if n:
+                return f"Updates done — {n} skipped mod(s) not updated"
+            return "Updates complete — all selected mods are updated"
+        if n:
+            return f"Modpack done — {n} skipped mod(s) still missing"
+        return "Modpack complete — all missing mods are installed"
 
     def _open_current(self) -> None:
         from lsmm.core.nexus import file_page_url
         GLib = _glib()
         domain = self.current.get("game_domain") or self.game_domain
         url = file_page_url(domain, self.current["mod_id"], self.current.get("file_id"))
-        logger.info("Modpack step %d/%d: opening %s", self.position, self.total, url)
+        logger.info("%s step %d/%d: opening %s", self.kind.capitalize(), self.position, self.total, url)
         self._notify()
         if not open_uri(url):
             GLib.idle_add(self.window._toast, f"Could not open the browser — open {url} yourself")
@@ -221,8 +230,8 @@ def stop_guided() -> None:
 
 
 def start_guided(window, mods: list[dict], game_domain: str, api_key: str = "",
-                 on_update=None) -> GuidedSession:
-    session = GuidedSession(window, mods, game_domain, api_key)
+                 on_update=None, kind: str = "modpack") -> GuidedSession:
+    session = GuidedSession(window, mods, game_domain, api_key, kind=kind)
     session.on_update = on_update
     session.start()
     return session
