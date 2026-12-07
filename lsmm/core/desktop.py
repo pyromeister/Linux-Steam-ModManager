@@ -9,6 +9,9 @@ would look like LSMM errors.
 import logging
 import shutil
 import subprocess
+import threading
+import time
+from collections import deque
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +19,48 @@ logger = logging.getLogger(__name__)
 OPENERS = (["xdg-open"], ["gio", "open"])
 
 
+# Safety net against loops (#146: one bug opened the same Nexus page 186
+# times and Nexus blocked the IP). No caller needs more than this.
+SAME_URI_SECONDS = 5.0       # the same URI again within this time is ignored
+MAX_OPENS = 8                # at most this many web pages ...
+WINDOW_SECONDS = 60.0        # ... within this time
+_GUARD_LOCK = threading.Lock()
+_RECENT: deque = deque()     # (time, uri) of pages opened recently
+_clock = time.monotonic
+
+
+def reset_open_guard() -> None:
+    """Forget recently opened pages (tests)."""
+    with _GUARD_LOCK:
+        _RECENT.clear()
+
+
+def _guard(uri: str) -> str | None:
+    """Why ``uri`` must not be opened now, or None if it may."""
+    if not uri.startswith(("http://", "https://")):
+        return None  # steam:// etc. are not web requests
+    now = _clock()
+    with _GUARD_LOCK:
+        while _RECENT and now - _RECENT[0][0] > WINDOW_SECONDS:
+            _RECENT.popleft()
+        if any(u == uri and now - t < SAME_URI_SECONDS for t, u in _RECENT):
+            return "same page was just opened"
+        if len(_RECENT) >= MAX_OPENS:
+            return f"more than {MAX_OPENS} pages in {WINDOW_SECONDS:.0f}s"
+        _RECENT.append((now, uri))
+    return None
+
+
 def open_uri(uri: str) -> bool:
-    """Open ``uri`` quietly. Returns False if no opener could be started."""
+    """Open ``uri`` quietly. Returns False if no opener could be started.
+
+    Web pages are rate-limited (see ``_guard``): a repeated or runaway call
+    is refused and logged instead of flooding the browser and the server.
+    """
+    reason = _guard(uri)
+    if reason is not None:
+        logger.warning("Not opening %s: %s (loop protection)", uri, reason)
+        return False
     for cmd in OPENERS:
         if shutil.which(cmd[0]) is None:
             continue
