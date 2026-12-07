@@ -314,3 +314,68 @@ def test_update_results_window_opens_exactly_once_on_real_main_loop(monkeypatch)
     updates.do_check_updates(win, "key")
     _pump()
     assert shown == [1]
+
+
+# ── Check Updates shows x/N progress ───────────────────────────────────────
+
+def _check_env(monkeypatch, manifest, check):
+    from lsmm.core import nexus
+    monkeypatch.setattr(updates.threading, "Thread", SyncThread)
+    monkeypatch.setattr(updates.GLib, "idle_add", lambda fn, *a: fn(*a))
+    monkeypatch.setattr("lsmm.core.installer.load_manifest", lambda slug: manifest)
+    monkeypatch.setattr(nexus, "check_update", check)
+    shown = []
+    monkeypatch.setattr("lsmm.gui.dialogs.update_results.show_update_results",
+                        lambda win, ups, errs: shown.append((ups, errs)))
+    win = MagicMock()
+    win._game_slug = "skyrimse"
+    return win, shown
+
+
+def test_check_updates_shows_progress_and_asks_each_mod_once(monkeypatch):
+    manifest = {
+        "A": {"nexus": {"game_domain": "dom", "mod_id": 1, "file_id": 10}},
+        "No Nexus": {},
+        "B": {"nexus": {"game_domain": "dom", "mod_id": 2, "file_id": 20}},
+        "No file": {"nexus": {"game_domain": "dom", "mod_id": 3}},
+    }
+    calls = []
+
+    def check(domain, mod_id, file_id, key, current_version=""):
+        calls.append(mod_id)
+        return {"file_id": file_id + 1, "version": "2"} if mod_id == 2 else None
+
+    win, shown = _check_env(monkeypatch, manifest, check)
+    updates.do_check_updates(win, "key")
+    texts = [c.args[0] for c in win.status_label.set_text.call_args_list]
+    assert "Checking for updates 1/2: A…" in texts
+    assert "Checking for updates 2/2: B…" in texts
+    assert texts[-1] == "Ready"
+    assert calls == [1, 2]
+    fractions = [c.args[0] for c in win._progress_set.call_args_list]
+    assert fractions == [0.0, 0.5]
+    win._progress_done.assert_called()
+    assert [u[0] for u in shown[0][0]] == ["B"]
+
+
+def test_second_click_while_checking_is_ignored(monkeypatch):
+    manifest = {"A": {"nexus": {"game_domain": "dom", "mod_id": 1, "file_id": 10}}}
+    win, shown = _check_env(monkeypatch, manifest, lambda *a, **k: None)
+    started = []
+
+    class Deferred:
+        def __init__(self, target=None, daemon=None):
+            self.target = target
+
+        def start(self):
+            started.append(self.target)
+
+    monkeypatch.setattr(updates.threading, "Thread", Deferred)
+    updates.do_check_updates(win, "key")
+    updates.do_check_updates(win, "key")
+    assert len(started) == 1
+    win._toast.assert_called_with("Update check is already running")
+    started[0]()  # finishes and releases the lock
+    updates.do_check_updates(win, "key")
+    assert len(started) == 2
+    started[1]()

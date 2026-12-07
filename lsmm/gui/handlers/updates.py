@@ -23,44 +23,77 @@ def _idle_once(fn, *args) -> None:
     GLib.idle_add(call)
 
 
+def nexus_entries(manifest: dict, game_slug: str) -> list[tuple[str, dict]]:
+    """Installed mods of this game that can be checked on Nexus: (name, nexus meta)."""
+    out = []
+    for mod_name, entry in manifest.items():
+        if entry.get("game") not in (None, game_slug):
+            continue
+        nx = entry.get("nexus")
+        if not nx or not nx.get("game_domain") or not nx.get("mod_id"):
+            continue
+        if not nx.get("file_id"):
+            # Without the installed file we can't tell what is newer.
+            continue
+        out.append((mod_name, nx))
+    return out
+
+
+def check_status(index: int, total: int, mod_name: str) -> str:
+    return f"Checking for updates {index}/{total}: {mod_name}…"
+
+
+_CHECK_LOCK = threading.Lock()
+_check_running = False
+
+
 def do_check_updates(window, api_key: str):
+    """Check every Nexus mod once, in a worker; a second click while it runs is ignored."""
     from lsmm.core.nexus import check_update
     from lsmm.core.installer import load_manifest
     from lsmm.gui.dialogs.update_results import show_update_results
 
+    global _check_running
+    with _CHECK_LOCK:
+        if _check_running:
+            window._toast("Update check is already running")
+            return
+        _check_running = True
+
     def run():
-        GLib.idle_add(window.status_label.set_text, "Checking for updates...")
-        game_slug = window._game_slug
-        manifest = load_manifest(game_slug)
+        global _check_running
         updates: list = []
         errors: list = []
-
-        for mod_name, entry in manifest.items():
-            if entry.get("game") not in (None, game_slug):
-                continue
-            nx = entry.get("nexus")
-            if not nx or not nx.get("game_domain") or not nx.get("mod_id"):
-                continue
-            if not nx.get("file_id"):
-                # Without the installed file we can't tell what is newer.
-                continue
-            try:
-                latest = check_update(nx["game_domain"], nx["mod_id"], nx["file_id"], api_key,
-                                      current_version=nx.get("version") or "")
-                if latest:
-                    updates.append((
-                        mod_name,
-                        str(nx.get("file_id", "?")),
-                        latest.get("version") or str(latest.get("file_id", "?")),
-                        nx["game_domain"],
-                        nx["mod_id"],
-                        latest.get("file_id"),
-                        nx.get("version") or "",
-                    ))
-            except Exception as e:
-                errors.append(f"{mod_name}: {e}")
-
-        GLib.idle_add(window.status_label.set_text, "Ready")
+        try:
+            GLib.idle_add(window.status_label.set_text, "Checking for updates...")
+            entries = nexus_entries(load_manifest(window._game_slug), window._game_slug)
+            total = len(entries)
+            # One request per mod, each exactly once: a plain for loop over a fixed list.
+            for index, (mod_name, nx) in enumerate(entries, start=1):
+                GLib.idle_add(window.status_label.set_text, check_status(index, total, mod_name))
+                GLib.idle_add(window._progress_set, (index - 1) / total)
+                try:
+                    latest = check_update(nx["game_domain"], nx["mod_id"], nx["file_id"], api_key,
+                                          current_version=nx.get("version") or "")
+                    if latest:
+                        updates.append((
+                            mod_name,
+                            str(nx.get("file_id", "?")),
+                            latest.get("version") or str(latest.get("file_id", "?")),
+                            nx["game_domain"],
+                            nx["mod_id"],
+                            latest.get("file_id"),
+                            nx.get("version") or "",
+                        ))
+                except Exception as e:
+                    errors.append(f"{mod_name}: {e}")
+        except Exception as e:
+            errors.append(f"Update check failed: {e}")
+        finally:
+            with _CHECK_LOCK:
+                _check_running = False
+            GLib.idle_add(window._progress_done)
+            GLib.idle_add(window.status_label.set_text, "Ready")
         _idle_once(show_update_results, window, updates, errors)
 
     threading.Thread(target=run, daemon=True).start()
