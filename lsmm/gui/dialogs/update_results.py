@@ -104,30 +104,63 @@ def selected_updates(updates: list, selected: list) -> list:
     return [row for row, on in zip(updates, selected) if on]
 
 
+# Default size of the update window; it stays resizable and never gets
+# bigger than the main window (Steam Deck: 1280x800).
+WINDOW_WIDTH = 820
+WINDOW_HEIGHT = 640
+
+
+def _window_size(parent) -> tuple[int, int]:
+    width, height = WINDOW_WIDTH, WINDOW_HEIGHT
+    try:
+        pw, ph = parent.get_width(), parent.get_height()
+    except Exception:
+        return width, height
+    if pw > 0:
+        width = min(width, max(pw - 80, 480))
+    if ph > 0:
+        height = min(height, max(ph - 80, 360))
+    return width, height
+
+
 def show_update_results(window, updates: list, errors: list):
+    """Window listing the available updates; returns it (None if nothing to show)."""
     if not updates and not errors:
         window._toast("All Nexus mods are up to date")
-        return
+        return None
 
-    dialog = Adw.MessageDialog(
-        transient_for=window,
-        heading=f"Updates available: {len(updates)}" if updates else "Update Check",
-    )
+    dialog = Adw.Window(transient_for=window, modal=True)
+    dialog.set_title(f"Updates available: {len(updates)}" if updates else "Update Check")
+    dialog.set_default_size(*_window_size(window))
+    dialog.set_resizable(True)
+
+    view = Adw.ToolbarView()
+    view.add_top_bar(Adw.HeaderBar())
 
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    scroll.set_min_content_height(120)
-    scroll.set_max_content_height(320)
+    scroll.set_vexpand(True)
 
     list_box = Gtk.ListBox()
     list_box.set_selection_mode(Gtk.SelectionMode.NONE)
     list_box.add_css_class("boxed-list")
+    for side in ("start", "end", "top", "bottom"):
+        getattr(list_box, f"set_margin_{side}")(12)
 
     from lsmm.core.config import get_nexus_api_key
     api_key = get_nexus_api_key()
 
     updates = list(updates)
     selected = [True] * len(updates)
+    checks: list = []
+
+    update_all_btn = Gtk.Button(label=update_all_label(len(updates)))
+    update_all_btn.add_css_class("suggested-action")
+
+    def refresh_button():
+        count = sum(selected)
+        update_all_btn.set_label(update_all_label(count))
+        update_all_btn.set_sensitive(count > 0)
 
     for index, row_data in enumerate(updates):
         name, new_ver = row_data[0], row_data[2]
@@ -142,14 +175,12 @@ def show_update_results(window, updates: list, errors: list):
         check.set_tooltip_text("Include in the bulk update")
         row.add_prefix(check)
         row.set_activatable_widget(check)
+        checks.append(check)
 
         update_btn = Gtk.Button(label="Update")
         update_btn.set_valign(Gtk.Align.CENTER)
-        update_btn.add_css_class("suggested-action")
 
-        captured = row_data
-
-        def on_update_clicked(_btn, rd=captured):
+        def on_update_clicked(_btn, rd=row_data):
             def do_update():
                 from lsmm.gui.handlers.updates import update_all_async
                 update_all_async(window, [rd])
@@ -162,36 +193,60 @@ def show_update_results(window, updates: list, errors: list):
 
         def on_toggled(btn, i=index):
             selected[i] = btn.get_active()
-            count = sum(selected)
-            dialog.set_response_label("update_all", update_all_label(count))
-            dialog.set_response_enabled("update_all", count > 0)
+            refresh_button()
 
         check.connect("toggled", on_toggled)
 
-    if errors:
-        for err in errors:
-            row = Adw.ActionRow()
-            row.set_title(f"⚠  {err}")
-            row.add_css_class("error")
-            list_box.append(row)
+    for err in errors:
+        row = Adw.ActionRow()
+        row.set_title(f"⚠  {err}")
+        row.add_css_class("error")
+        list_box.append(row)
 
     scroll.set_child(list_box)
-    dialog.set_extra_child(scroll)
+    view.set_content(scroll)
 
-    dialog.add_response("close", "Close")
-    dialog.set_default_response("close")
+    bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    for side in ("start", "end", "top", "bottom"):
+        getattr(bar, f"set_margin_{side}")(12)
+
+    def set_all(active: bool):
+        for c in checks:
+            c.set_active(active)
 
     if updates:
-        dialog.add_response("update_all", update_all_label(len(updates)))
-        dialog.set_response_appearance("update_all", Adw.ResponseAppearance.SUGGESTED)
+        all_btn = Gtk.Button(label="Select All")
+        all_btn.connect("clicked", lambda _b: set_all(True))
+        none_btn = Gtk.Button(label="Select None")
+        none_btn.connect("clicked", lambda _b: set_all(False))
+        bar.append(all_btn)
+        bar.append(none_btn)
 
-        def on_response(_d, response):
-            if response == "update_all":
-                chosen = selected_updates(updates, selected)
-                if chosen:
-                    from lsmm.gui.handlers.updates import update_all_async
-                    update_all_async(window, chosen)
+    spacer = Gtk.Box()
+    spacer.set_hexpand(True)
+    bar.append(spacer)
 
-        dialog.connect("response", on_response)
+    close_btn = Gtk.Button(label="Close")
+    close_btn.connect("clicked", lambda _b: dialog.close())
+    bar.append(close_btn)
+
+    if updates:
+        def on_update_all(_btn):
+            chosen = selected_updates(updates, selected)
+            dialog.close()
+            if chosen:
+                from lsmm.gui.handlers.updates import update_all_async
+                update_all_async(window, chosen)
+
+        update_all_btn.connect("clicked", on_update_all)
+        bar.append(update_all_btn)
+
+    view.add_bottom_bar(bar)
+    dialog.set_content(view)
+
+    # For tests and callers that drive the window.
+    dialog.update_all_btn = update_all_btn
+    dialog.update_checks = checks
 
     dialog.present()
+    return dialog
