@@ -228,41 +228,32 @@ def test_update_dialog_updates_only_ticked_rows(monkeypatch):
     monkeypatch.setattr("lsmm.core.config.get_nexus_api_key", lambda: "key")
     chosen = []
     monkeypatch.setattr(updates, "update_all_async", lambda win, rows: chosen.append(rows))
-    presented = []
-    monkeypatch.setattr(Adw.MessageDialog, "present", lambda self: presented.append(self))
 
     window = Gtk.Window()
     rows = [_update("A", "2", 2), _update("B", "3", 3), _update("C", "4", 4)]
-    update_results.show_update_results(window, rows, [])
-    dialog = presented[0]
-    assert dialog.get_heading() == "Updates available: 3"
-    assert dialog.get_response_label("update_all") == "Update 3 Mods"
+    dialog = update_results.show_update_results(window, rows, [])
+    assert dialog.get_title() == "Updates available: 3"
+    button, checks = dialog.update_all_btn, dialog.update_checks
+    assert button.get_label() == "Update 3 Mods"
 
-    list_box = dialog.get_extra_child().get_child().get_child()
-    checks = []
-    row = list_box.get_first_child()
-    while row is not None:
-        checks.append(_find_check(row))
-        row = row.get_next_sibling()
     checks[1].set_active(False)
-    assert dialog.get_response_label("update_all") == "Update 2 Mods"
+    assert button.get_label() == "Update 2 Mods"
     checks[0].set_active(False)
     checks[2].set_active(False)
-    assert not dialog.get_response_enabled("update_all")
+    assert not button.get_sensitive()
     checks[2].set_active(True)
-    assert dialog.get_response_label("update_all") == "Update 1 Mod"
+    assert button.get_label() == "Update 1 Mod"
 
-    dialog.emit("response", "update_all")
+    button.emit("clicked")
     assert [r[0] for r in chosen[0]] == ["C"]
 
 
-def _find_check(widget):
-    if isinstance(widget, Gtk.CheckButton):
-        return widget
-    child = widget.get_first_child()
-    while child is not None:
-        found = _find_check(child)
-        if found is not None:
-            return found
-        child = child.get_next_sibling()
-    return None
+def test_update_window_is_big_and_resizable(monkeypatch):
+    from lsmm.gui.dialogs import update_results
+    monkeypatch.setattr("lsmm.core.config.get_nexus_api_key", lambda: "key")
+    rows = [_update(f"Mod {i}", "2", i) for i in range(44)]
+    dialog = update_results.show_update_results(Gtk.Window(), rows, [])
+    width, height = dialog.get_default_size()
+    assert width >= 480 and height >= 360
+    assert dialog.get_resizable()
+    dialog.close()
