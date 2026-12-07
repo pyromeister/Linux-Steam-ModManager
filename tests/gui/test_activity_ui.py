@@ -257,3 +257,60 @@ def test_update_window_is_big_and_resizable(monkeypatch):
     assert width >= 480 and height >= 360
     assert dialog.get_resizable()
     dialog.close()
+
+
+# ── regression: idle callbacks must run once (tabs opened endlessly) ───────
+
+def _pump(rounds=50):
+    from gi.repository import GLib
+    ctx = GLib.MainContext.default()
+    for _ in range(rounds):
+        ctx.iteration(False)
+
+
+def test_free_account_guide_starts_exactly_once_on_real_main_loop(monkeypatch):
+    from gi.repository import GLib
+    from lsmm.core import nexus
+    from lsmm.gui.dialogs import modpack_guide
+    from lsmm.gui.handlers import nxm
+    monkeypatch.setattr(updates.threading, "Thread", SyncThread)
+    monkeypatch.setattr(updates.GLib, "idle_add", GLib.idle_add)
+    monkeypatch.setattr(updates, "get_nexus_api_key", lambda: "key")
+    monkeypatch.setattr(nexus, "is_premium", lambda key: False)
+    starts = []
+
+    def fake_start(win, mods, domain, key, kind="modpack"):
+        starts.append(kind)
+        return object()  # truthy, like the real session
+
+    monkeypatch.setattr(modpack_guide, "start", fake_start)
+    win = MagicMock()
+    win._game_slug = "skyrimse"
+    updates.update_all_async(win, [_update("A", "2", 2)])
+    _pump()
+    assert starts == ["update"]
+    nxm._UPDATE_TARGETS.clear()
+
+
+def test_update_results_window_opens_exactly_once_on_real_main_loop(monkeypatch):
+    from gi.repository import GLib
+    from lsmm.core import nexus
+    from lsmm.gui.dialogs import update_results
+    monkeypatch.setattr(updates.threading, "Thread", SyncThread)
+    monkeypatch.setattr(updates.GLib, "idle_add", GLib.idle_add)
+    monkeypatch.setattr("lsmm.core.installer.load_manifest", lambda slug: {
+        "A": {"nexus": {"game_domain": "dom", "mod_id": 1, "file_id": 1}}})
+    monkeypatch.setattr(nexus, "check_update",
+                        lambda *a, **k: {"file_id": 2, "version": "2.0"})
+    shown = []
+
+    def fake_show(win, ups, errs):
+        shown.append(len(ups))
+        return object()  # truthy, like the real window
+
+    monkeypatch.setattr(update_results, "show_update_results", fake_show)
+    win = MagicMock()
+    win._game_slug = "skyrimse"
+    updates.do_check_updates(win, "key")
+    _pump()
+    assert shown == [1]
