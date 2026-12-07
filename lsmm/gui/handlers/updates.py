@@ -9,6 +9,20 @@ from lsmm.core.activity import ACTIVITY, OK
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
 
 
+def _idle_once(fn, *args) -> None:
+    """Run ``fn(*args)`` once on the main loop.
+
+    GLib.idle_add repeats a callback for as long as it returns something
+    truthy. Functions that return a window or session (show_update_results,
+    start_browser_updates) would otherwise run again and again (#146).
+    """
+    def call():
+        fn(*args)
+        return GLib.SOURCE_REMOVE
+
+    GLib.idle_add(call)
+
+
 def do_check_updates(window, api_key: str):
     from lsmm.core.nexus import check_update
     from lsmm.core.installer import load_manifest
@@ -47,7 +61,7 @@ def do_check_updates(window, api_key: str):
                 errors.append(f"{mod_name}: {e}")
 
         GLib.idle_add(window.status_label.set_text, "Ready")
-        GLib.idle_add(show_update_results, window, updates, errors)
+        _idle_once(show_update_results, window, updates, errors)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -120,7 +134,7 @@ def update_all_async(window, updates: list):
         GLib.idle_add(window.status_label.set_text, "Ready")
         GLib.idle_add(window._refresh_all)
         if browser_mods:
-            GLib.idle_add(start_browser_updates, window, browser_mods, api_key)
+            _idle_once(start_browser_updates, window, browser_mods, api_key)
         else:
             GLib.idle_add(window._toast, update_summary(updated, failed))
 
