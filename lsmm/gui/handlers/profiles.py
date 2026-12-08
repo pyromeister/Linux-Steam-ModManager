@@ -8,6 +8,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
+from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.core import profiles as _prof
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ def build_profiles_tab(win) -> Gtk.Widget:
     btn_bar.set_margin_end(12)
     btn_bar.set_margin_top(8)
     btn_bar.set_margin_bottom(12)
-    new_btn = Gtk.Button(label="+ New Profile")
+    new_btn = icon_label_button("New Profile", "list-add-symbolic")
     new_btn.set_hexpand(True)
     new_btn.connect("clicked", lambda btn: on_new_profile(win, btn))
     btn_bar.append(new_btn)

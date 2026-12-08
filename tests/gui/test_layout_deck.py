@@ -229,3 +229,83 @@ def test_api_key_and_first_run_dialogs_fit(parent):
     assert len(dialogs) == 2
     for dialog in dialogs:
         assert_fits_deck(dialog, dialog.get_heading() if isinstance(dialog, Adw.MessageDialog) else "dialog")
+
+
+def test_mods_is_the_first_tab_and_shown_first(main_window):
+    """Issue #155: Mods is the core of the app, so it comes first."""
+    pages = main_window._view_stack.get_pages()
+    names = [pages.get_item(i).get_name() for i in range(pages.get_n_items())]
+    assert names == ["mods", "load-order", "profiles", "mod-engine", "activity"]
+    assert main_window._view_stack.get_visible_child_name() == "mods"
+
+
+def test_games_sidebar_stays_visible_on_deck(main_window):
+    """Issue #157: at 1280x800 the game list is a fixed sidebar, not an overlay."""
+    assert isinstance(main_window.split_view, Adw.NavigationSplitView)
+    assert not main_window.split_view.get_collapsed()
+    assert main_window.games_list.get_mapped()
+
+
+def test_main_menu_has_settings_and_help(main_window):
+    assert main_window.lookup_action("open-settings") is not None
+    assert main_window.lookup_action("show-help") is not None
+    assert main_window.lookup_action("remove-game") is not None
+    main_window.activate_action("win.show-help", None)
+    pump()
+    assert main_window._content_stack.get_visible_child_name() == "help"
+
+
+def _engine_with_mods():
+    from unittest.mock import MagicMock
+    engine = MagicMock()
+    engine.list_mods.return_value = [
+        {"name": "RED4ext", "active": True, "kind": "framework"},
+        {"name": "ArchiveXL", "active": True},
+        {"name": "Nova LUT", "active": False},
+    ]
+    engine.has_load_order = False
+    engine.has_framework_setup = False
+    engine.has_script_extender = False
+    engine.profile = {}
+    engine.paths = None
+    return engine
+
+
+def test_selection_mode_selects_mods_and_resets(main_window):
+    """Issue #159: several mods can be picked for Disable / Uninstall."""
+    main_window.engine = _engine_with_mods()
+    main_window._game_slug = "cyberpunk2077"
+    main_window._refresh_mods()
+    main_window._update_action_sensitivity()
+    assert main_window.select_btn.get_sensitive()
+    main_window.select_btn.set_active(True)
+    pump()
+    rows = {r.mod_name: r for r in main_window._iter_mod_rows()}
+    assert not rows["RED4ext"].selectable  # active framework
+    rows["ArchiveXL"].toggle()
+    rows["Nova LUT"].toggle()
+    assert main_window._selected_mods == {"ArchiveXL", "Nova LUT"}
+    assert main_window._uninstall_selected_btn.get_label() == "Uninstall 2 Mods…"
+    assert main_window._selection_revealer.get_reveal_child()
+    main_window._end_selection()
+    assert main_window._selected_mods == set() and not main_window.select_btn.get_active()
+    assert not main_window._uninstall_selected_btn.get_sensitive()
+
+
+def test_status_line_only_while_busy(main_window):
+    main_window.status_label.set_text("Checking for updates 1/3: A…")
+    assert main_window._status_revealer.get_reveal_child()
+    main_window.status_label.set_text("Ready")
+    assert not main_window._status_revealer.get_reveal_child()
+    main_window._progress_start_pulse()
+    assert main_window._status_revealer.get_reveal_child()
+    main_window._progress_done()
+    assert not main_window._status_revealer.get_reveal_child()
+
+
+def test_add_mod_menu_actions_follow_engine(main_window):
+    assert not main_window.lookup_action("import-nxm").get_enabled()
+    main_window.engine = _engine_with_mods()
+    main_window._update_action_sensitivity()
+    assert main_window.lookup_action("import-nxm").get_enabled()
+    assert main_window.install_btn.get_sensitive()

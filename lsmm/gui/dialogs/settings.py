@@ -8,6 +8,7 @@ from lsmm.core.config import (
     get_nexus_api_key, save_nexus_api_key,
     get_steam_root, get_steam_candidates, save_steam_root,
     get_check_updates_on_launch, save_check_updates_on_launch,
+    get_download_game_art, save_download_game_art,
 )
 from lsmm.core.version import APP_VERSION_DISPLAY
 
@@ -51,6 +52,13 @@ def _populate_settings_page(page, window, dialog=None):
         lambda row, _: save_check_updates_on_launch(row.get_active()),
     )
     app_group.add(launch_check_row)
+
+    art_row = Adw.SwitchRow()
+    art_row.set_title("Download missing game art")
+    art_row.set_subtitle("Load a game's Steam artwork once from Steam when it is not in your local Steam cache")
+    art_row.set_active(get_download_game_art())
+    art_row.connect("notify::active", lambda row, _: save_download_game_art(row.get_active()))
+    app_group.add(art_row)
 
     _add_diagnostics_group(page, window)
 

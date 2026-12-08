@@ -93,12 +93,13 @@ def test_update_needed(installed, latest, expected):
 def test_set_version_label_colours():
     lbl = Gtk.Label()
     mod_engine.set_version_label(lbl, "Update 1.2 available")
-    assert "#e5a50a" in lbl.get_label()
+    assert lbl.has_css_class("warning") and not lbl.has_css_class("success")
     mod_engine.set_version_label(lbl, "✓ 1.2 <latest>")
-    assert "#2ec27e" in lbl.get_label() and "&lt;latest&gt;" in lbl.get_label()
+    assert lbl.has_css_class("success") and not lbl.has_css_class("warning")
+    assert lbl.get_text() == "✓ 1.2 <latest>"
+    mod_engine.set_version_label(lbl, "Not installed")
+    assert not lbl.has_css_class("success") and not lbl.has_css_class("warning")
 
-
-# ── mod_engine: actions ──────────────────────────────────────────────────────
 
 def test_ensure_ini_success_and_failure(win):
     mod_engine.on_ensure_ini(win, None)
@@ -192,7 +193,7 @@ def test_remove_active_game_resets_window(win, games_dir):
     games.do_remove_game(win, "skyrimse")
     assert not (games_dir / "skyrimse.json").exists()
     assert win.engine is None and win._game_slug is None
-    win.remove_game_btn.set_sensitive.assert_called_with(False)
+    win._show_no_game.assert_called_once()
     assert toasts(win) == ["Removed profile: skyrimse"]
 
 
@@ -204,13 +205,36 @@ def test_remove_missing_game_reports_error(win, games_dir):
 
 def test_refresh_games_selects_current(win, monkeypatch):
     win.games_list = Gtk.ListBox()
-    win.remove_game_btn = Gtk.Button()
     win._game_slug = "rimworld"
     monkeypatch.setattr(games, "available_games", lambda: [("skyrimse", "Skyrim SE"), ("rimworld", "RimWorld")])
     win._iter_game_rows = lambda: iter([win.games_list.get_row_at_index(i) for i in range(2)])
     games.refresh_games(win)
     assert win.games_list.get_selected_row()._slug == "rimworld"
-    assert win.remove_game_btn.get_sensitive()
+    assert win.games_list.get_selected_row()._name == "RimWorld"
+
+
+def test_game_row_shows_mod_count_and_remove_menu(win):
+    row = games.make_game_row(win, "rimworld", "RimWorld", 3)
+    labels = []
+    stack = [row]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.Label):
+            labels.append(w.get_label())
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    assert "RimWorld" in labels and "3 mods" in labels and "R" in labels
+    model = row._context_popover.get_menu_model()
+    assert model.get_item_attribute_value(0, "action", None).get_string() == "win.remove-game"
+    row._context_popover.unparent()
+
+
+def test_mods_subtitle():
+    assert games._mods_subtitle(0) == "No mods yet"
+    assert games._mods_subtitle(1) == "1 mod"
+    assert games._mods_subtitle(12) == "12 mods"
 
 
 # ── profiles ─────────────────────────────────────────────────────────────────
@@ -364,3 +388,29 @@ def test_modpack_profile_offers_install_missing(win, profiles_dir, monkeypatch):
     win._game_slug = "skyrimse"
     profiles.on_check_modpack(win, "Pack")
     assert opened == [("Pack", "skyrimse")]
+
+
+def test_icon_label_button_keeps_label():
+    from lsmm.gui.widgets.buttons import button_label, icon_label_button
+    btn = icon_label_button("Install", "list-add-symbolic")
+    assert button_label(btn) == "Install"
+    assert button_label(Gtk.Button(label="Plain")) == "Plain"
+
+
+def test_game_hero_texts():
+    from lsmm.gui.widgets.game_hero import GameHero
+    hero = GameHero()
+    hero.set_game("Cyberpunk 2077")
+    hero.set_counts(34, 29)
+    assert hero.count_label.get_label() == "34 mods, 29 on"
+    hero.set_counts(0, 0)
+    assert hero.count_label.get_label() == "No mods yet"
+    hero.set_profiles(["Vanilla", "All Mods", "Night City"], "Night City", True)
+    assert hero.profile_btn.get_label() == "Profile: Night City (changed)"
+    assert hero.profile_menu.get_n_items() == 3
+    hero.set_profiles([], None)
+    assert hero.profile_btn.get_label() == "No profile"
+    hero.set_art(None)
+    assert hero.has_css_class("no-art")
+    hero.set_engine_status("")
+    assert not hero.engine_label.get_visible()

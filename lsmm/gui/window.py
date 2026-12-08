@@ -13,20 +13,30 @@ from lsmm.core.updater import check_for_update
 from lsmm.core.config import (
     get_steam_root, get_steam_candidates,
     get_nexus_api_key, is_update_snoozed,
-    get_check_updates_on_launch,
+    get_check_updates_on_launch, get_download_game_art,
 )
 from lsmm.core.utils import (
     load_engine as _load_engine,
     available_games as _available_games,
     find_game_by_nexus_domain as _find_game_by_nexus_domain,
 )
-from lsmm.gui.widgets.mod_row import ModRow, PendingModRow
+from lsmm.gui.widgets.mod_row import (
+    GROUP_MODS, GROUP_ORDER, GROUP_TITLES, ModRow, PendingModRow, mod_group,
+)
+from lsmm.gui.widgets.buttons import icon_label_button
+from lsmm.gui.widgets.game_hero import GameHero
+from lsmm.gui.handlers.profiles import load_profile
+from lsmm.gui.handlers.selection import (
+    confirm_uninstall_selected, disable_selected, mods_label,
+)
+from lsmm.gui.handlers.updates import _idle_once
+from lsmm.core import steam_art
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
 from lsmm.gui.handlers.updates import do_check_updates
 
-from lsmm.gui.handlers.games import build_games_panel, refresh_games
+from lsmm.gui.handlers.games import build_games_panel, confirm_remove_game, refresh_games
 from lsmm.gui.handlers.load_order import build_load_order_panel, refresh_load_order
 from lsmm.gui.handlers.profiles import build_profiles_tab, refresh_profiles_tab
 from lsmm.gui.handlers.mod_engine import build_mod_engine_tab, refresh_mod_engine_tab
@@ -53,6 +63,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         super().__init__(application=app)
         self.set_title("Linux Steam ModManager")
         self.set_default_size(1280, 800)
+        self.set_size_request(600, 420)
 
         self.engine = None
         self.games = _available_games()
@@ -65,6 +76,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_cache: dict = {}
         self._tracked_fetch_in_flight: set = set()
         self._tracked_rows: list = []  # get_first_child() hits Adwaita internals on PreferencesGroup
+        self._known_updates: dict[str, dict] = {}  # slug -> mod name -> last update check result
 
         self._build_ui()
         self._update_setup_btn()
@@ -77,115 +89,95 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.toast_overlay = Adw.ToastOverlay()
         self.set_content(self.toast_overlay)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.toast_overlay.set_child(root)
-
-        # ── Header bar ────────────────────────────────────────────────────────
-        header = Adw.HeaderBar()
-        root.append(header)
-
-        self.launch_btn = Gtk.Button(label="▶ Launch")
-        self.launch_btn.add_css_class("suggested-action")
-        self.launch_btn.set_tooltip_text("Launch game via Steam")
-        self.launch_btn.set_sensitive(False)
-        self.launch_btn.connect("clicked", self._on_launch_game)
-        header.pack_end(self.launch_btn)
-
         settings_action = Gio.SimpleAction.new("open-settings", None)
-        settings_action.connect(
-            "activate",
-            lambda a, p: (self._close_games_flyout(), open_settings_dialog(self)),
-        )
+        settings_action.connect("activate", lambda a, p: open_settings_dialog(self))
         self.add_action(settings_action)
         self.get_application().set_accels_for_action("win.open-settings", ["<Ctrl>comma"])
+
+        help_action = Gio.SimpleAction.new("show-help", None)
+        help_action.connect("activate", lambda a, p: self._show_help())
+        self.add_action(help_action)
+
+        remove_game_action = Gio.SimpleAction.new("remove-game", GLib.VariantType.new("s"))
+        remove_game_action.connect(
+            "activate", lambda a, p: confirm_remove_game(self, p.get_string())
+        )
+        self.add_action(remove_game_action)
 
         search_action = Gio.SimpleAction.new("focus-mods-search", None)
         search_action.connect("activate", lambda a, p: self.mods_search.grab_focus())
         self.add_action(search_action)
         self.get_application().set_accels_for_action("win.focus-mods-search", ["<Ctrl>f"])
 
-        # ── Body: nav rail + separator + content overlay ──────────────────────
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        body.set_vexpand(True)
-        root.append(body)
+        # ── Split view: games sidebar | selected game ────────────────────────
+        self.split_view = Adw.NavigationSplitView()
+        self.split_view.set_min_sidebar_width(240)
+        self.split_view.set_max_sidebar_width(300)
+        self.split_view.set_sidebar_width_fraction(0.22)
+        self.toast_overlay.set_child(self.split_view)
 
-        # ── Nav rail (72px) ───────────────────────────────────────────────────
-        nav_rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        nav_rail.set_size_request(72, -1)
-        nav_rail.add_css_class("navigation-sidebar")
-        body.append(nav_rail)
+        # Sidebar: header with main menu, game search, list, "Add Game"
+        sidebar_view = Adw.ToolbarView()
+        sidebar_header = Adw.HeaderBar()
+        main_menu = Gio.Menu()
+        main_menu.append("Settings", "win.open-settings")
+        main_menu.append("Help and About", "win.show-help")
+        menu_btn = Gtk.MenuButton()
+        menu_btn.set_icon_name("open-menu-symbolic")
+        menu_btn.set_menu_model(main_menu)
+        menu_btn.set_tooltip_text("Main Menu")
+        menu_btn.set_primary(True)
+        sidebar_header.pack_end(menu_btn)
+        sidebar_view.add_top_bar(sidebar_header)
+        sidebar_view.set_content(build_games_panel(self))
+        self.split_view.set_sidebar(Adw.NavigationPage.new(sidebar_view, "Games"))
 
-        games_btn = Gtk.Button()
-        games_btn.set_size_request(-1, 64)
-        games_btn.set_tooltip_text("Choose game")
-        games_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        games_inner.set_valign(Gtk.Align.CENTER)
-        games_inner.append(Gtk.Image.new_from_icon_name("input-gaming-symbolic"))
-        games_lbl = Gtk.Label(label="Games")
-        games_lbl.add_css_class("caption")
-        games_inner.append(games_lbl)
-        games_btn.set_child(games_inner)
-        games_btn.connect("clicked", lambda _: self._toggle_games_flyout())
-        nav_rail.append(games_btn)
+        # Content: header with game name and Launch, then the game view
+        content_view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        # Title area: the tab switcher for a game, a plain title otherwise
+        self._title_stack = Gtk.Stack()
+        self._title_stack.set_hhomogeneous(False)
+        self._window_title = Adw.WindowTitle(title="Linux Steam ModManager")
+        self._title_stack.add_named(self._window_title, "title")
+        header.set_title_widget(self._title_stack)
 
-        spacer = Gtk.Box()
-        spacer.set_vexpand(True)
-        nav_rail.append(spacer)
+        add_menu = Gio.Menu()
+        add_menu.append("From File…", "win.install-from-file")
+        add_menu.append("From Nexus Link…", "win.import-nxm")
+        self.install_btn = Adw.SplitButton()
+        self.install_btn.set_child(Adw.ButtonContent(label="Add Mod", icon_name="list-add-symbolic"))
+        self.install_btn.set_menu_model(add_menu)
+        self.install_btn.set_tooltip_text("Install mod archives (.zip, .7z, .rar)")
+        self.install_btn.set_dropdown_tooltip("More ways to add mods")
+        self.install_btn.connect("clicked", self._on_install)
+        self.install_btn.set_sensitive(False)
+        header.pack_end(self.install_btn)
+        content_view.add_top_bar(header)
 
-        settings_btn = Gtk.Button()
-        settings_btn.set_icon_name("preferences-system-symbolic")
-        settings_btn.set_tooltip_text("Settings")
-        settings_btn.set_size_request(-1, 64)
-        settings_btn.connect("clicked", lambda _: (
-            self._close_games_flyout(),
-            open_settings_dialog(self),
-        ))
-        nav_rail.append(settings_btn)
+        for name, handler in (("install-from-file", self._on_install), ("import-nxm", self._on_nxm_import)):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", lambda a, p, h=handler: h(None))
+            self.add_action(act)
 
-        help_btn = Gtk.Button()
-        help_btn.set_icon_name("help-about-symbolic")
-        help_btn.set_tooltip_text("Help")
-        help_btn.set_size_request(-1, 64)
-        help_btn.connect("clicked", lambda _: (
-            self._close_games_flyout(),
-            self._content_stack.set_visible_child_name("help"),
-        ))
-        nav_rail.append(help_btn)
+        self.hero = GameHero()
+        self.hero.set_visible(False)
+        self.launch_btn = self.hero.launch_btn
+        self.launch_btn.connect("clicked", self._on_launch_game)
 
-        # ── Separator ─────────────────────────────────────────────────────────
-        body.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-
-        # ── Content overlay (flyout + main content) ───────────────────────────
-        content_overlay = Gtk.Overlay()
-        content_overlay.set_hexpand(True)
-        body.append(content_overlay)
-
-        # Build games panel before overlay setup (sets win.games_list etc.)
-        games_panel = build_games_panel(self)
-        games_panel.set_size_request(220, -1)
-        games_panel.add_css_class("games-flyout-panel")
-        self.games_list.connect("row-activated", lambda lb, row: self._close_games_flyout())
-
-        self._flyout_backdrop = Gtk.Button()
-        self._flyout_backdrop.add_css_class("flat")
-        self._flyout_backdrop.set_hexpand(True)
-        self._flyout_backdrop.set_vexpand(True)
-        self._flyout_backdrop.set_visible(False)
-        self._flyout_backdrop.connect("clicked", lambda _: self._close_games_flyout())
-        content_overlay.add_overlay(self._flyout_backdrop)
-
-        self._flyout_revealer = Gtk.Revealer()
-        self._flyout_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT)
-        self._flyout_revealer.set_transition_duration(200)
-        self._flyout_revealer.set_halign(Gtk.Align.START)
-        self._flyout_revealer.set_valign(Gtk.Align.FILL)
-        self._flyout_revealer.set_child(games_panel)
-        self._flyout_revealer.set_reveal_child(False)
-        self._flyout_revealer.set_can_target(False)
-        content_overlay.add_overlay(self._flyout_revealer)
+        load_profile_action = Gio.SimpleAction.new("load-profile", GLib.VariantType.new("s"))
+        load_profile_action.connect("activate", lambda a, p: load_profile(self, p.get_string()))
+        self.add_action(load_profile_action)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content_overlay.set_child(content)
+        content_view.set_content(content)
+        self._content_page = Adw.NavigationPage.new(content_view, "Linux Steam ModManager")
+        self.split_view.set_content(self._content_page)
+
+        # Narrow windows: only one pane at a time, back button in the header
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 820sp"))
+        narrow.add_setter(self.split_view, "collapsed", True)
+        self.add_breakpoint(narrow)
 
         # Content stack: game view / settings / help
         self._content_stack = Gtk.Stack()
@@ -199,12 +191,6 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._view_stack = Adw.ViewStack()
         self._view_stack.set_vexpand(True)
         self._view_stack.add_titled(
-            build_profiles_tab(self), "profiles", "Profiles"
-        ).set_icon_name("system-users-symbolic")
-        self._view_stack.add_titled(
-            build_mod_engine_tab(self), "mod-engine", "Mod Engine"
-        ).set_icon_name("preferences-system-symbolic")
-        self._view_stack.add_titled(
             self._build_mods_panel(), "mods", "Mods"
         ).set_icon_name("package-x-generic-symbolic")
         self.load_order_panel = build_load_order_panel(self)
@@ -212,14 +198,21 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._lo_page.set_icon_name("view-list-symbolic")
         self._lo_page.set_visible(False)
         self._view_stack.add_titled(
+            build_profiles_tab(self), "profiles", "Profiles"
+        ).set_icon_name("system-users-symbolic")
+        self._view_stack.add_titled(
+            build_mod_engine_tab(self), "mod-engine", "Engine"
+        ).set_icon_name("applications-engineering-symbolic")
+        self._view_stack.add_titled(
             build_activity_tab(self), "activity", "Activity"
         ).set_icon_name("document-open-recent-symbolic")
         self._view_stack.connect("notify::visible-child", self._on_tab_switched)
         view_switcher = Adw.ViewSwitcher()
         view_switcher.set_stack(self._view_stack)
         view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
-        game_view.append(view_switcher)
-        game_view.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self._title_stack.add_named(view_switcher, "switcher")
+        self._title_stack.set_visible_child_name("title")
+        game_view.append(self.hero)
         game_view.append(self._view_stack)
         self._content_stack.add_named(game_view, "game")
 
@@ -247,11 +240,21 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.progress_bar.set_visible(False)
         status_bar.append(self.progress_bar)
 
-        content.append(status_bar)
+        # Only shown while something runs: idle it just said "Ready" (#159)
+        self._status_revealer = Gtk.Revealer()
+        self._status_revealer.set_child(status_bar)
+        self._status_revealer.set_reveal_child(False)
+        content.append(self._status_revealer)
+        self.status_label.connect("notify::label", lambda *_: self._update_status_visibility())
+        self.progress_bar.connect("notify::visible", lambda *_: self._update_status_visibility())
         self._pulse_source_id: int | None = None
 
         # Populate profiles tab initial state
         refresh_profiles_tab(self)
+
+    def _update_status_visibility(self) -> None:
+        busy = self.status_label.get_label() not in ("", "Ready") or self.progress_bar.get_visible()
+        self._status_revealer.set_reveal_child(busy)
 
     # ── Thin delegators (external handlers call these via win._refresh_*) ────────
 
@@ -317,6 +320,18 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         self._game_slug = slug
         self.set_title(f"Linux Steam ModManager — {name}")
+        self._content_page.set_title(name)
+        self._title_stack.set_visible_child_name("switcher")
+        self.hero.set_game(name)
+        self.hero.set_engine_status(self._engine_status_text())
+        self.hero.set_visible(True)
+        self._load_game_art(slug)
+        self.split_view.set_show_content(True)
+        for row in self._iter_game_rows():
+            if getattr(row, "_slug", None) == slug:
+                if self.games_list.get_selected_row() is not row:
+                    self.games_list.select_row(row)
+                break
         self._content_stack.set_visible_child_name("game")
         self._update_load_order_panel()
         self._refresh_mods()
@@ -335,28 +350,25 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Steam path setup ──────────────────────────────────────────────────────
 
-    def _toggle_games_flyout(self):
-        if self._flyout_revealer.get_reveal_child():
-            self._close_games_flyout()
-        else:
-            self._open_games_flyout()
+    def _show_help(self):
+        self._content_stack.set_visible_child_name("help")
+        self._title_stack.set_visible_child_name("title")
+        self._window_title.set_title("Help and About")
+        self._window_title.set_subtitle("")
+        self.split_view.set_show_content(True)
 
-    def _open_games_flyout(self):
-        self._flyout_revealer.set_can_target(True)
-        self._flyout_revealer.set_reveal_child(True)
-        self._flyout_backdrop.set_visible(True)
-        self._games_search.set_focusable(True)
-        GLib.idle_add(lambda: self._games_search.grab_focus() and False)
-
-    def _close_games_flyout(self):
-        self._flyout_revealer.set_reveal_child(False)
-        self._flyout_backdrop.set_visible(False)
-        self._games_search.set_focusable(False)
-        self._flyout_revealer.set_can_target(False)
+    def _show_no_game(self):
+        self.set_title("Linux Steam ModManager")
+        self._window_title.set_title("Linux Steam ModManager")
+        self._window_title.set_subtitle("")
+        self._content_page.set_title("Linux Steam ModManager")
+        self._title_stack.set_visible_child_name("title")
+        self.hero.set_visible(False)
+        self.launch_btn.set_sensitive(False)
 
     def _init_steam_path(self):
         self._refresh_games()
-        GLib.idle_add(self._open_games_flyout)
+        GLib.idle_add(self._focus_games_list)
         if get_steam_root() is None and get_nexus_api_key() is None:
             show_first_run_wizard(self)
         elif get_steam_root() is None:
@@ -365,6 +377,53 @@ class ModManagerWindow(Adw.ApplicationWindow):
             nxm_url = self._pending_nxm
             self._pending_nxm = None
             GLib.idle_add(self._handle_startup_nxm, nxm_url)
+
+    def _engine_status_text(self) -> str:
+        engine = self.engine
+        if engine is None:
+            return ""
+        try:
+            if getattr(engine, "has_framework_setup", False):
+                fw = getattr(engine, "framework_name", "Framework")
+                return f"{fw} installed" if engine.is_framework_installed() else f"{fw} not installed"
+            if getattr(engine, "has_script_extender", False):
+                se_name = engine.profile.get("script_extender", {}).get("name", "Script Extender")
+                paths = getattr(engine, "paths", None)
+                loader = getattr(paths, "se_loader", None) if paths else None
+                return f"{se_name} installed" if loader and loader.exists() else f"{se_name} not installed"
+        except Exception:
+            return ""
+        return ""
+
+    def _load_game_art(self, slug: str) -> None:
+        """Steam art for the header: local cache first, one download at most."""
+        app_id = str((self.engine.profile or {}).get("steam_app_id") or "") if self.engine else ""
+        if not app_id.isdigit():
+            self.hero.set_art(None)
+            return
+        local = steam_art.find_local(get_steam_root(), app_id, "hero")
+        self.hero.set_art(local)
+        if local is not None or not get_download_game_art():
+            return
+
+        def _run():
+            path = steam_art.download(app_id, "hero")
+            if path is not None:
+                _idle_once(self._on_game_art_ready, slug, path)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _on_game_art_ready(self, slug: str, path) -> None:
+        if self._game_slug == slug:
+            self.hero.set_art(path)
+
+    def _focus_games_list(self):
+        if self._game_slug is None:
+            self.split_view.set_show_content(False)
+            row = self.games_list.get_row_at_index(0)
+            if row is not None:
+                row.grab_focus()
+        return False
 
     def _update_load_order_panel(self):
         has_lo = self.engine.has_load_order
@@ -391,21 +450,54 @@ class ModManagerWindow(Adw.ApplicationWindow):
         from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
         header_box.append(build_bulk_toggle_buttons(self))
 
-        self.active_set_label = Gtk.Label(label="No active set")
-        self.active_set_label.add_css_class("dim-label")
-        self.active_set_label.add_css_class("caption")
-        self.active_set_label.set_valign(Gtk.Align.CENTER)
-        header_box.append(self.active_set_label)
-
         panel.append(header_box)
 
+        tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        tools.set_margin_start(12)
+        tools.set_margin_end(12)
+        tools.set_margin_bottom(8)
         self.mods_search = Gtk.SearchEntry()
-        self.mods_search.set_placeholder_text("Search mods…")
-        self.mods_search.set_margin_start(12)
-        self.mods_search.set_margin_end(12)
-        self.mods_search.set_margin_bottom(8)
+        self.mods_search.set_placeholder_text("Search mods")
+        self.mods_search.set_hexpand(True)
         self.mods_search.connect("search-changed", self._on_mods_search_changed)
-        panel.append(self.mods_search)
+        tools.append(self.mods_search)
+
+        # Filter chips: one active at a time
+        self._mods_filter = "all"
+        self._filter_buttons = {}
+        chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        chips.update_property([Gtk.AccessibleProperty.LABEL], ["Filter"])
+        first = None
+        for mode, label in (("all", "All"), ("on", "On"), ("off", "Off"), ("updates", "Updates")):
+            chip = Gtk.ToggleButton(label=label)
+            chip.add_css_class("pill")
+            chip.add_css_class("filter-chip")
+            if first is None:
+                first = chip
+                chip.set_active(True)
+            else:
+                chip.set_group(first)
+            chip.connect("toggled", self._on_filter_chip_toggled, mode)
+            self._filter_buttons[mode] = chip
+            chips.append(chip)
+        self._filter_buttons["updates"].set_visible(False)
+        tools.append(chips)
+
+        self.update_btn = icon_label_button("Check for Updates", "view-refresh-symbolic")
+        self.update_btn.add_css_class("flat")
+        self.update_btn.set_tooltip_text("Check Nexus Mods for updates to installed mods")
+        self.update_btn.connect("clicked", self._on_check_updates)
+        self.update_btn.set_sensitive(False)
+        tools.append(self.update_btn)
+
+        self.select_btn = Gtk.ToggleButton()
+        self.select_btn.set_icon_name("selection-mode-symbolic")
+        self.select_btn.add_css_class("flat")
+        self.select_btn.set_tooltip_text("Select Mods")
+        self.select_btn.connect("toggled", self._on_select_toggled)
+        self.select_btn.set_sensitive(False)
+        tools.append(self.select_btn)
+        panel.append(tools)
 
         self.mods_content_stack = Gtk.Stack()
         self.mods_content_stack.set_vexpand(True)
@@ -414,7 +506,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         empty_status = Adw.StatusPage()
         empty_status.set_icon_name("package-x-generic-symbolic")
         empty_status.set_title("No mods installed")
-        empty_status.set_description("Select a game and click + Install to add mods")
+        empty_status.set_description("Use Add Mod at the top to install mod archives or Nexus links")
         self.mods_content_stack.add_named(empty_status, "empty")
 
         scroll = Gtk.ScrolledWindow()
@@ -427,6 +519,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.mods_list.set_margin_start(12)
         self.mods_list.set_margin_end(12)
         self.mods_list.set_filter_func(self._mods_filter_func)
+        self._group_headers = True
+        self.mods_list.set_header_func(self._mods_header_func)
         scroll.set_child(self.mods_list)
         self.mods_content_stack.add_named(scroll, "list")
 
@@ -441,42 +535,80 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_group.set_visible(False)
         panel.append(self._tracked_group)
 
-        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_box.set_margin_start(12)
-        btn_box.set_margin_end(12)
-        btn_box.set_margin_top(12)
-        btn_box.set_margin_bottom(12)
-
-        self.install_btn = Gtk.Button(label="+ Install")
-        self.install_btn.add_css_class("suggested-action")
-        self.install_btn.connect("clicked", self._on_install)
-        self.install_btn.set_hexpand(True)
-        self.install_btn.set_sensitive(False)
-        btn_box.append(self.install_btn)
-
-        self.uninstall_btn = Gtk.Button(label="- Uninstall")
-        self.uninstall_btn.add_css_class("destructive-action")
-        self.uninstall_btn.connect("clicked", self._on_uninstall)
-        self.uninstall_btn.set_hexpand(True)
-        self.uninstall_btn.set_sensitive(False)
-        btn_box.append(self.uninstall_btn)
-
-        self.nxm_btn = Gtk.Button(label="Import from Nexus…")
-        self.nxm_btn.set_tooltip_text("Import mod via Nexus nxm:// link")
-        self.nxm_btn.connect("clicked", self._on_nxm_import)
-        self.nxm_btn.set_hexpand(True)
-        self.nxm_btn.set_sensitive(False)
-        btn_box.append(self.nxm_btn)
-
-        self.update_btn = Gtk.Button(label="Check Updates")
-        self.update_btn.set_tooltip_text("Check Nexus Mods for updates to installed mods")
-        self.update_btn.connect("clicked", self._on_check_updates)
-        self.update_btn.set_hexpand(True)
-        self.update_btn.set_sensitive(False)
-        btn_box.append(self.update_btn)
-
-        panel.append(btn_box)
+        # Selection mode action bar (#159)
+        self._selection_bar = Gtk.ActionBar()
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self._end_selection())
+        self._selection_bar.pack_start(cancel)
+        self._selection_label = Gtk.Label(label="Select mods")
+        self._selection_bar.set_center_widget(self._selection_label)
+        self._uninstall_selected_btn = Gtk.Button(label="Uninstall…")
+        self._uninstall_selected_btn.add_css_class("destructive-action")
+        self._uninstall_selected_btn.connect(
+            "clicked", lambda _b: confirm_uninstall_selected(self, sorted(self._selected_mods)))
+        self._selection_bar.pack_end(self._uninstall_selected_btn)
+        self._disable_selected_btn = Gtk.Button(label="Disable")
+        self._disable_selected_btn.connect(
+            "clicked", lambda _b: disable_selected(self, sorted(self._selected_mods)))
+        self._selection_bar.pack_end(self._disable_selected_btn)
+        self._selection_revealer = Gtk.Revealer()
+        self._selection_revealer.set_child(self._selection_bar)
+        self._selection_revealer.set_reveal_child(False)
+        panel.append(self._selection_revealer)
+        self._selecting = False
+        self._selected_mods: set[str] = set()
+        self._update_selection_bar()
         return panel
+
+    # ── Selection mode ────────────────────────────────────────────────────────
+
+    def _iter_mod_rows(self):
+        row = self.mods_list.get_first_child()
+        while row is not None:
+            if isinstance(row, ModRow):
+                yield row
+            row = row.get_next_sibling()
+
+    def _on_select_toggled(self, btn) -> None:
+        if btn.get_active():
+            self._start_selection()
+        else:
+            self._end_selection()
+
+    def _start_selection(self) -> None:
+        self._selecting = True
+        self._selected_mods.clear()
+        for row in self._iter_mod_rows():
+            row.set_selecting(True)
+        self._selection_revealer.set_reveal_child(True)
+        if not self.select_btn.get_active():
+            self.select_btn.set_active(True)
+        self._update_selection_bar()
+
+    def _end_selection(self) -> None:
+        self._selecting = False
+        for row in self._iter_mod_rows():
+            row.set_selecting(False)
+        self._selected_mods.clear()
+        self._selection_revealer.set_reveal_child(False)
+        if self.select_btn.get_active():
+            self.select_btn.set_active(False)
+        self._update_selection_bar()
+
+    def _on_mod_selected(self, name: str, selected: bool) -> None:
+        if selected:
+            self._selected_mods.add(name)
+        else:
+            self._selected_mods.discard(name)
+        self._update_selection_bar()
+
+    def _update_selection_bar(self) -> None:
+        n = len(self._selected_mods)
+        self._selection_label.set_label("Select mods" if n == 0 else f"{mods_label(n)} selected")
+        self._uninstall_selected_btn.set_label(f"Uninstall {mods_label(n)}…" if n else "Uninstall…")
+        self._disable_selected_btn.set_label(f"Disable {mods_label(n)}" if n else "Disable")
+        self._uninstall_selected_btn.set_sensitive(n > 0)
+        self._disable_selected_btn.set_sensitive(n > 0)
 
     def _on_tab_switched(self, stack, _param):
         if not self.engine:
@@ -496,6 +628,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _refresh_mods(self):
         while child := self.mods_list.get_first_child():
             self.mods_list.remove(child)
+        if self._selected_mods:
+            self._selected_mods.clear()
+            self._update_selection_bar()
 
         if not self.engine:
             self.mods_content_stack.set_visible_child_name("empty")
@@ -547,43 +682,124 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 matched = id_to_mod.get(int(mid)) if mid else None
                 if matched:
                     shown_mod_names.add(matched["name"])
-                    self.mods_list.append(ModRow(matched, self._on_toggle_mod))
+                    self.mods_list.append(self._make_mod_row(matched))
                 else:
                     self.mods_list.append(PendingModRow(col_mod, game_domain))
 
             # Extra installed mods not in collection
             for mod in sorted(mods, key=lambda m: m["name"].lower()):
                 if mod["name"] not in shown_mod_names:
-                    self.mods_list.append(ModRow(mod, self._on_toggle_mod))
+                    self.mods_list.append(self._make_mod_row(mod))
+            self._group_headers = False
         else:
-            for mod in sorted(mods, key=lambda m: m["name"].lower()):
-                self.mods_list.append(ModRow(mod, self._on_toggle_mod))
+            order = {g: i for i, g in enumerate(GROUP_ORDER)}
+            for mod in sorted(mods, key=lambda m: (order[mod_group(m)], m["name"].lower())):
+                self.mods_list.append(self._make_mod_row(mod))
+            self._group_headers = True
 
+        self._update_filter_counts(mods)
+        self.mods_list.invalidate_headers()
         self._update_active_set_label()
 
-    def _update_active_set_label(self):
-        if not self._game_slug:
-            self.active_set_label.set_text("No active set")
+    def _make_mod_row(self, mod: dict) -> ModRow:
+        updates = self._known_updates.get(self._game_slug or "", {})
+        entry = updates.get(mod["name"])
+        current = str((mod.get("nexus") or {}).get("version") or "")
+        if entry is not None and current and entry["old_version"] and current != entry["old_version"]:
+            updates.pop(mod["name"], None)  # updated meanwhile
+            entry = None
+        row = ModRow(
+            mod, self._on_toggle_mod,
+            update_version=entry["new_version"] if entry else None,
+            on_update=self._on_update_one,
+            on_uninstall=self._confirm_uninstall,
+            on_select=self._on_mod_selected,
+        )
+        if self._selecting:
+            row.set_selecting(True)
+        return row
+
+    def _mods_header_func(self, row, before) -> None:
+        group = getattr(row, "group", GROUP_MODS)
+        prev = getattr(before, "group", GROUP_MODS) if before is not None else None
+        if not self._group_headers or group == prev:
+            row.set_header(None)
             return
-        name = _prof.get_active(self._game_slug)
-        if not name:
-            self.active_set_label.set_text("No active set")
+        label = Gtk.Label(label=GROUP_TITLES[group])
+        label.set_xalign(0)
+        label.add_css_class("heading")
+        label.add_css_class("mods-group-header")
+        row.set_header(label)
+
+    def set_known_updates(self, slug: str, rows: list) -> None:
+        """Remember the last update check so rows can offer 'Update to …' (#158)."""
+        self._known_updates[slug] = {
+            r[0]: {"row": r, "new_version": r[2], "old_version": r[6] if len(r) > 6 else ""}
+            for r in rows
+        }
+        if slug == self._game_slug:
+            self._refresh_mods()
+
+    def _on_update_one(self, mod_name: str) -> None:
+        entry = self._known_updates.get(self._game_slug or "", {}).get(mod_name)
+        if entry is None:
+            return
+        from lsmm.gui.dialogs.update_results import show_update_results
+        show_update_results(self, [entry["row"]], [])
+
+    def _update_active_set_label(self):
+        """Profile menu and mod counts in the game header."""
+        if not self._game_slug or not self.engine:
+            self.hero.set_profiles([], None)
+            self.hero.set_counts(0, 0)
             return
         try:
-            mods = self.engine.list_mods() if self.engine else []
+            mods = self.engine.list_mods()
         except Exception:
             mods = []
         current = [m["name"] for m in mods if m.get("active")]
-        dirty = _prof.is_dirty(self._game_slug, name, current)
-        self.active_set_label.set_text(f"Set: {name}{'*' if dirty else ''}")
+        self.hero.set_counts(len(mods), len(current))
+        name = _prof.get_active(self._game_slug)
+        names = list(_prof.SYSTEM_PROFILES) + list(_prof.load_all(self._game_slug))
+        dirty = bool(name) and _prof.is_dirty(self._game_slug, name, current)
+        self.hero.set_profiles(names, name, dirty)
 
     def _mods_filter_func(self, row: Gtk.ListBoxRow) -> bool:
+        mode = self._mods_filter
+        if mode != "all":
+            if not isinstance(row, ModRow):
+                return False
+            if mode == "on" and not row.is_active:
+                return False
+            if mode == "off" and row.is_active:
+                return False
+            if mode == "updates" and not row.has_update:
+                return False
         query = self.mods_search.get_text().strip().lower()
         if not query:
             return True
         if isinstance(row, (ModRow, PendingModRow)):
             return query in row.mod_name.lower()
         return True
+
+    def _set_mods_filter(self, mode: str) -> None:
+        self._mods_filter = mode
+        self.mods_list.invalidate_filter()
+
+    def _update_filter_counts(self, mods: list) -> None:
+        on = sum(1 for m in mods if m.get("active"))
+        n_updates = len(self._known_updates.get(self._game_slug or "", {}))
+        self._filter_buttons["all"].set_label(f"All {len(mods)}")
+        self._filter_buttons["on"].set_label(f"On {on}")
+        self._filter_buttons["off"].set_label(f"Off {len(mods) - on}")
+        self._filter_buttons["updates"].set_label(f"Updates {n_updates}")
+        self._filter_buttons["updates"].set_visible(n_updates > 0)
+        if n_updates == 0 and self._mods_filter == "updates":
+            self._filter_buttons["all"].set_active(True)
+
+    def _on_filter_chip_toggled(self, chip, mode: str) -> None:
+        if chip.get_active():
+            self._set_mods_filter(mode)
 
     def _on_mods_search_changed(self, _entry):
         self.mods_list.invalidate_filter()
@@ -625,9 +841,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _update_action_sensitivity(self):
         has_engine = self.engine is not None
         self.install_btn.set_sensitive(has_engine)
-        self.uninstall_btn.set_sensitive(has_engine)
-        self.nxm_btn.set_sensitive(has_engine)
         self.update_btn.set_sensitive(has_engine)
+        self.select_btn.set_sensitive(has_engine)
+        for name in ("install-from-file", "import-nxm"):
+            action = self.lookup_action(name)
+            if action is not None:
+                action.set_enabled(has_engine)
+        if not has_engine and self._selecting:
+            self._end_selection()
         from lsmm.gui.handlers.bulk_toggle import update_bulk_toggle_sensitivity
         update_bulk_toggle_sensitivity(self)
 
@@ -657,15 +878,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Uninstall ─────────────────────────────────────────────────────────────
 
-    def _on_uninstall(self, _btn):
+    def _confirm_uninstall(self, mod_name: str) -> None:
         if not self.engine:
             return
-        row = self.mods_list.get_selected_row()
-        if not row or not isinstance(row, ModRow):
-            self._toast("Select a mod to uninstall")
-            return
-
-        mod_name = row.mod_name
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Uninstall mod?",
@@ -885,7 +1100,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 self.setup_btn.set_label(f"Update {fw}")
                 self.setup_btn.set_tooltip_text(f"A newer version of {fw} is available — click to update")
             else:
-                self.setup_btn.set_label(f"{fw} ✓")
+                self.setup_btn.set_label(f"Reinstall {fw}")
                 self.setup_btn.set_tooltip_text(f"{fw} is installed")
         elif self.engine.has_script_extender:
             se = self.engine.profile.get("script_extender", {})
@@ -893,7 +1108,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
             paths = getattr(self.engine, "paths", None)
             se_installed = bool(paths and paths.se_loader and paths.se_loader.exists())
             can_auto_install = bool(se.get("github_repo"))
-            self.setup_btn.set_label(f"{se_name} ✓" if se_installed else f"Install {se_name}")
+            self.setup_btn.set_label(f"Set Up {se_name} Again" if se_installed else f"Install {se_name}")
             if se_installed:
                 self.setup_btn.set_sensitive(True)
                 self.setup_btn.set_tooltip_text(
