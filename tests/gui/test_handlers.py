@@ -93,12 +93,13 @@ def test_update_needed(installed, latest, expected):
 def test_set_version_label_colours():
     lbl = Gtk.Label()
     mod_engine.set_version_label(lbl, "Update 1.2 available")
-    assert "#e5a50a" in lbl.get_label()
+    assert lbl.has_css_class("warning") and not lbl.has_css_class("success")
     mod_engine.set_version_label(lbl, "✓ 1.2 <latest>")
-    assert "#2ec27e" in lbl.get_label() and "&lt;latest&gt;" in lbl.get_label()
+    assert lbl.has_css_class("success") and not lbl.has_css_class("warning")
+    assert lbl.get_text() == "✓ 1.2 <latest>"
+    mod_engine.set_version_label(lbl, "Not installed")
+    assert not lbl.has_css_class("success") and not lbl.has_css_class("warning")
 
-
-# ── mod_engine: actions ──────────────────────────────────────────────────────
 
 def test_ensure_ini_success_and_failure(win):
     mod_engine.on_ensure_ini(win, None)
@@ -364,3 +365,10 @@ def test_modpack_profile_offers_install_missing(win, profiles_dir, monkeypatch):
     win._game_slug = "skyrimse"
     profiles.on_check_modpack(win, "Pack")
     assert opened == [("Pack", "skyrimse")]
+
+
+def test_icon_label_button_keeps_label():
+    from lsmm.gui.widgets.buttons import button_label, icon_label_button
+    btn = icon_label_button("Install", "list-add-symbolic")
+    assert button_label(btn) == "Install"
+    assert button_label(Gtk.Button(label="Plain")) == "Plain"

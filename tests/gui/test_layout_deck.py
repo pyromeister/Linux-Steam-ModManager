@@ -229,3 +229,11 @@ def test_api_key_and_first_run_dialogs_fit(parent):
     assert len(dialogs) == 2
     for dialog in dialogs:
         assert_fits_deck(dialog, dialog.get_heading() if isinstance(dialog, Adw.MessageDialog) else "dialog")
+
+
+def test_mods_is_the_first_tab_and_shown_first(main_window):
+    """Issue #155: Mods is the core of the app, so it comes first."""
+    pages = main_window._view_stack.get_pages()
+    names = [pages.get_item(i).get_name() for i in range(pages.get_n_items())]
+    assert names == ["mods", "load-order", "profiles", "mod-engine", "activity"]
+    assert main_window._view_stack.get_visible_child_name() == "mods"

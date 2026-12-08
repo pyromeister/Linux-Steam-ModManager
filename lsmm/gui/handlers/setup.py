@@ -80,7 +80,7 @@ def show_bepinex_launch_dialog(win):
             "(right-click game → Properties → General):\n\n"
             f"<tt>{GLib.markup_escape_text(launch_option)}</tt>"
             f"{clipboard_note}\n\n"
-            "Or use the <b>▶ Launch</b> button in this app to launch directly."
+            "Or use the <b>Launch</b> button in this app to launch directly."
         ),
     )
     dialog.set_body_use_markup(True)
@@ -271,7 +271,7 @@ def _finish_se_setup(win):
             "<b>Steam Launch Options</b> (right-click game → Properties → General):\n\n"
             f"<tt>{GLib.markup_escape_text(launch_option)}</tt>"
             f"{clipboard_note}\n\n"
-            "This is a one-time step — once set, the ▶ Launch button handles everything."
+            "This is a one-time step — once set, the Launch button handles everything."
         ),
     )
     dialog.set_body_use_markup(True)

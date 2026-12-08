@@ -1,6 +1,5 @@
 """Mod Engine tab builder and handlers."""
 
-import html
 import re
 import threading
 from pathlib import Path
@@ -49,13 +48,14 @@ def set_se_row(row: Adw.ActionRow, val: Gtk.Label, text: str, visible: bool = Tr
 
 
 def set_version_label(lbl: Gtk.Label, text: str) -> None:
+    """Show a version status in the theme's warning or success colour."""
+    lbl.set_text(text)
+    lbl.remove_css_class("warning")
+    lbl.remove_css_class("success")
     if "available" in text:
-        markup = f'<span foreground="#e5a50a">{html.escape(text)}</span>'
+        lbl.add_css_class("warning")
     elif text.startswith("✓"):
-        markup = f'<span foreground="#2ec27e">{html.escape(text)}</span>'
-    else:
-        markup = html.escape(text)
-    lbl.set_markup(markup)
+        lbl.add_css_class("success")
 
 
 def build_mod_engine_tab(win) -> Gtk.Widget:

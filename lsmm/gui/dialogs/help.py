@@ -97,7 +97,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
         ("Mod Engine tab",
          "Download and configure the Script Extender (SFSE/SKSE/F4SE) or BepInEx. "
          "After setup, copy the shown launch option into Steam → game Properties → Launch Options."),
-        ("+ Install",
+        ("Install",
          "Select one or more .zip / .7z / .rar archives. "
          "Files are extracted and placed in the game's Data/ folder automatically."),
         ("Import from Nexus…",

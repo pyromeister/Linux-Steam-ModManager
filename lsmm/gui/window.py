@@ -21,6 +21,7 @@ from lsmm.core.utils import (
     find_game_by_nexus_domain as _find_game_by_nexus_domain,
 )
 from lsmm.gui.widgets.mod_row import ModRow, PendingModRow
+from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
@@ -84,7 +85,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         root.append(header)
 
-        self.launch_btn = Gtk.Button(label="▶ Launch")
+        self.launch_btn = icon_label_button("Launch", "media-playback-start-symbolic")
         self.launch_btn.add_css_class("suggested-action")
         self.launch_btn.set_tooltip_text("Launch game via Steam")
         self.launch_btn.set_sensitive(False)
@@ -199,18 +200,18 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._view_stack = Adw.ViewStack()
         self._view_stack.set_vexpand(True)
         self._view_stack.add_titled(
-            build_profiles_tab(self), "profiles", "Profiles"
-        ).set_icon_name("system-users-symbolic")
-        self._view_stack.add_titled(
-            build_mod_engine_tab(self), "mod-engine", "Mod Engine"
-        ).set_icon_name("preferences-system-symbolic")
-        self._view_stack.add_titled(
             self._build_mods_panel(), "mods", "Mods"
         ).set_icon_name("package-x-generic-symbolic")
         self.load_order_panel = build_load_order_panel(self)
         self._lo_page = self._view_stack.add_titled(self.load_order_panel, "load-order", "Load Order")
         self._lo_page.set_icon_name("view-list-symbolic")
         self._lo_page.set_visible(False)
+        self._view_stack.add_titled(
+            build_profiles_tab(self), "profiles", "Profiles"
+        ).set_icon_name("system-users-symbolic")
+        self._view_stack.add_titled(
+            build_mod_engine_tab(self), "mod-engine", "Engine"
+        ).set_icon_name("applications-engineering-symbolic")
         self._view_stack.add_titled(
             build_activity_tab(self), "activity", "Activity"
         ).set_icon_name("document-open-recent-symbolic")
@@ -391,7 +392,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
         header_box.append(build_bulk_toggle_buttons(self))
 
-        self.active_set_label = Gtk.Label(label="No active set")
+        self.active_set_label = Gtk.Label(label="No profile")
         self.active_set_label.add_css_class("dim-label")
         self.active_set_label.add_css_class("caption")
         self.active_set_label.set_valign(Gtk.Align.CENTER)
@@ -447,14 +448,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
         btn_box.set_margin_top(12)
         btn_box.set_margin_bottom(12)
 
-        self.install_btn = Gtk.Button(label="+ Install")
+        self.install_btn = icon_label_button("Install", "list-add-symbolic")
         self.install_btn.add_css_class("suggested-action")
         self.install_btn.connect("clicked", self._on_install)
         self.install_btn.set_hexpand(True)
         self.install_btn.set_sensitive(False)
         btn_box.append(self.install_btn)
 
-        self.uninstall_btn = Gtk.Button(label="- Uninstall")
+        self.uninstall_btn = icon_label_button("Uninstall", "user-trash-symbolic")
         self.uninstall_btn.add_css_class("destructive-action")
         self.uninstall_btn.connect("clicked", self._on_uninstall)
         self.uninstall_btn.set_hexpand(True)
@@ -563,11 +564,11 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     def _update_active_set_label(self):
         if not self._game_slug:
-            self.active_set_label.set_text("No active set")
+            self.active_set_label.set_text("No profile")
             return
         name = _prof.get_active(self._game_slug)
         if not name:
-            self.active_set_label.set_text("No active set")
+            self.active_set_label.set_text("No profile")
             return
         try:
             mods = self.engine.list_mods() if self.engine else []
@@ -575,7 +576,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
             mods = []
         current = [m["name"] for m in mods if m.get("active")]
         dirty = _prof.is_dirty(self._game_slug, name, current)
-        self.active_set_label.set_text(f"Set: {name}{'*' if dirty else ''}")
+        self.active_set_label.set_text(f"Profile: {name}{' (changed)' if dirty else ''}")
 
     def _mods_filter_func(self, row: Gtk.ListBoxRow) -> bool:
         query = self.mods_search.get_text().strip().lower()
@@ -885,7 +886,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 self.setup_btn.set_label(f"Update {fw}")
                 self.setup_btn.set_tooltip_text(f"A newer version of {fw} is available — click to update")
             else:
-                self.setup_btn.set_label(f"{fw} ✓")
+                self.setup_btn.set_label(f"Reinstall {fw}")
                 self.setup_btn.set_tooltip_text(f"{fw} is installed")
         elif self.engine.has_script_extender:
             se = self.engine.profile.get("script_extender", {})
@@ -893,7 +894,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
             paths = getattr(self.engine, "paths", None)
             se_installed = bool(paths and paths.se_loader and paths.se_loader.exists())
             can_auto_install = bool(se.get("github_repo"))
-            self.setup_btn.set_label(f"{se_name} ✓" if se_installed else f"Install {se_name}")
+            self.setup_btn.set_label(f"Set Up {se_name} Again" if se_installed else f"Install {se_name}")
             if se_installed:
                 self.setup_btn.set_sensitive(True)
                 self.setup_btn.set_tooltip_text(

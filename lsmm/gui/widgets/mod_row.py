@@ -42,7 +42,7 @@ class ModRow(Gtk.ListBoxRow):
             if kind == "framework":
                 sub_text = "Framework (not tracked)" if mod.get("untracked") else "Framework"
             elif kind == "unmanaged":
-                sub_text = "Unmanaged (not installed via LSMM)"
+                sub_text = "Found in the game folder, not installed by LSMM"
             else:
                 sub_text = "SE Plugin"
             sub = Gtk.Label(label=sub_text)

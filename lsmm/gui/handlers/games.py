@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gtk, Gio, Pango
 
+from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.core.config import GAMES_DIR
 from lsmm.core.utils import available_games
 
@@ -73,12 +74,12 @@ def build_games_panel(win) -> Gtk.Box:
     btn_box.set_margin_top(8)
     btn_box.set_margin_bottom(10)
 
-    add_btn = Gtk.Button(label="+ Add")
+    add_btn = icon_label_button("Add", "list-add-symbolic")
     add_btn.set_hexpand(True)
     add_btn.connect("clicked", lambda btn: add_game(win, btn))
     btn_box.append(add_btn)
 
-    win.remove_game_btn = Gtk.Button(label="- Remove")
+    win.remove_game_btn = icon_label_button("Remove", "user-trash-symbolic")
     win.remove_game_btn.set_hexpand(True)
     win.remove_game_btn.add_css_class("destructive-action")
     win.remove_game_btn.connect("clicked", lambda btn: confirm_remove_game(win, btn))
