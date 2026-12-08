@@ -490,8 +490,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.update_btn.set_sensitive(False)
         tools.append(self.update_btn)
 
+        # Icon plus text: "selection-mode-symbolic" is missing from some icon
+        # themes, which left an empty button (live test, 2026-12-08).
         self.select_btn = Gtk.ToggleButton()
-        self.select_btn.set_icon_name("selection-mode-symbolic")
+        self.select_btn.set_child(Adw.ButtonContent(label="Select", icon_name="object-select-symbolic"))
         self.select_btn.add_css_class("flat")
         self.select_btn.set_tooltip_text("Select Mods")
         self.select_btn.connect("toggled", self._on_select_toggled)

@@ -82,6 +82,23 @@ def save_check_updates_on_launch(enabled: bool) -> None:
     _save_app_config(config)
 
 
+APPEARANCES = ("dark", "light", "system")
+
+
+def get_appearance() -> str:
+    """Colour scheme of the app: dark (default), light or follow the system."""
+    value = _load_app_config().get("appearance", "dark")
+    return value if value in APPEARANCES else "dark"
+
+
+def save_appearance(value: str) -> None:
+    if value not in APPEARANCES:
+        raise ValueError(f"Unknown appearance: {value}")
+    config = _load_app_config()
+    config["appearance"] = value
+    _save_app_config(config)
+
+
 def get_download_game_art() -> bool:
     """Fetch Steam art that is missing from the local Steam cache (#156)."""
     return _load_app_config().get("download_game_art", True)
