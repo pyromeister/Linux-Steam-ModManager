@@ -204,3 +204,17 @@ def test_is_update_snoozed_false_for_different_version(tmp_path, monkeypatch):
 def test_is_update_snoozed_false_when_no_snooze_set(tmp_path, monkeypatch):
     monkeypatch.setattr("lsmm.core.config.APP_CONFIG_PATH", tmp_path / "config.json")
     assert is_update_snoozed("v1.2.3") is False
+
+
+def test_appearance_defaults_to_dark_and_round_trips(tmp_path, monkeypatch):
+    import pytest
+    from lsmm.core import config
+    monkeypatch.setattr(config, "APP_CONFIG_PATH", tmp_path / "config.json")
+    assert config.get_appearance() == "dark"
+    for value in ("light", "system", "dark"):
+        config.save_appearance(value)
+        assert config.get_appearance() == value
+    with pytest.raises(ValueError):
+        config.save_appearance("purple")
+    (tmp_path / "config.json").write_text('{"appearance": "purple"}')
+    assert config.get_appearance() == "dark"

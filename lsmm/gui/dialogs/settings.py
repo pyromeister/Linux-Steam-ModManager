@@ -9,6 +9,7 @@ from lsmm.core.config import (
     get_steam_root, get_steam_candidates, save_steam_root,
     get_check_updates_on_launch, save_check_updates_on_launch,
     get_download_game_art, save_download_game_art,
+    APPEARANCES, get_appearance, save_appearance,
 )
 from lsmm.core.version import APP_VERSION_DISPLAY
 
@@ -32,6 +33,13 @@ def open_settings_dialog(window) -> None:
     dialog.present(window)
 
 
+def _on_appearance_selected(row, _pspec) -> None:
+    from lsmm.gui.app import apply_appearance
+    value = APPEARANCES[row.get_selected()]
+    save_appearance(value)
+    apply_appearance(value)
+
+
 def _populate_settings_page(page, window, dialog=None):
     # ── App ───────────────────────────────────────────────────────────────────
     app_group = Adw.PreferencesGroup()
@@ -42,6 +50,14 @@ def _populate_settings_page(page, window, dialog=None):
     ver_row.set_title("Version")
     ver_row.set_subtitle(APP_VERSION_DISPLAY)
     app_group.add(ver_row)
+
+    appearance_row = Adw.ComboRow()
+    appearance_row.set_title("Appearance")
+    appearance_row.set_subtitle("Dark is the default")
+    appearance_row.set_model(Gtk.StringList.new(["Dark", "Light", "Follow System"]))
+    appearance_row.set_selected(APPEARANCES.index(get_appearance()))
+    appearance_row.connect("notify::selected", _on_appearance_selected)
+    app_group.add(appearance_row)
 
     launch_check_row = Adw.SwitchRow()
     launch_check_row.set_title("Check for updates on launch")

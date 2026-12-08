@@ -33,6 +33,18 @@ def _setup_logging() -> None:
     setup_logging()
 
 
+_SCHEMES = {
+    "dark": Adw.ColorScheme.FORCE_DARK,
+    "light": Adw.ColorScheme.FORCE_LIGHT,
+    "system": Adw.ColorScheme.DEFAULT,
+}
+
+
+def apply_appearance(value: str) -> None:
+    """Set dark, light or the system's colour scheme (Settings › Appearance)."""
+    Adw.StyleManager.get_default().set_color_scheme(_SCHEMES.get(value, Adw.ColorScheme.FORCE_DARK))
+
+
 # ── Application ───────────────────────────────────────────────────────────────
 
 class ModManagerApp(Adw.Application):
@@ -47,7 +59,8 @@ class ModManagerApp(Adw.Application):
         self.connect("command-line", self._on_command_line)
 
     def _on_activate(self, app):
-        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+        from lsmm.core.config import get_appearance
+        apply_appearance(get_appearance())
         assets_dir = ROOT / "assets"
         css_file = assets_dir / "style.css"
         if not css_file.exists():

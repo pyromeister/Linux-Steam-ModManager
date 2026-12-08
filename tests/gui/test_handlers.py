@@ -414,3 +414,22 @@ def test_game_hero_texts():
     assert hero.has_css_class("no-art")
     hero.set_engine_status("")
     assert not hero.engine_label.get_visible()
+
+
+def test_appearance_setting_changes_colour_scheme(tmp_path, monkeypatch):
+    from lsmm.core import config
+    from lsmm.gui.app import apply_appearance
+    from lsmm.gui.dialogs import settings
+    monkeypatch.setattr(config, "APP_CONFIG_PATH", tmp_path / "config.json")
+    manager = Adw.StyleManager.get_default()
+    apply_appearance("dark")
+    assert manager.get_color_scheme() == Adw.ColorScheme.FORCE_DARK
+    row = Adw.ComboRow()
+    row.set_model(Gtk.StringList.new(["Dark", "Light", "Follow System"]))
+    row.connect("notify::selected", settings._on_appearance_selected)
+    row.set_selected(1)
+    assert config.get_appearance() == "light"
+    assert manager.get_color_scheme() == Adw.ColorScheme.FORCE_LIGHT
+    row.set_selected(2)
+    assert manager.get_color_scheme() == Adw.ColorScheme.DEFAULT
+    apply_appearance("dark")
