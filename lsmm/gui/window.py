@@ -13,7 +13,7 @@ from lsmm.core.updater import check_for_update
 from lsmm.core.config import (
     get_steam_root, get_steam_candidates,
     get_nexus_api_key, is_update_snoozed,
-    get_check_updates_on_launch,
+    get_check_updates_on_launch, get_download_game_art,
 )
 from lsmm.core.utils import (
     load_engine as _load_engine,
@@ -22,6 +22,10 @@ from lsmm.core.utils import (
 )
 from lsmm.gui.widgets.mod_row import ModRow, PendingModRow
 from lsmm.gui.widgets.buttons import icon_label_button
+from lsmm.gui.widgets.game_hero import GameHero
+from lsmm.gui.handlers.profiles import load_profile
+from lsmm.gui.handlers.updates import _idle_once
+from lsmm.core import steam_art
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
@@ -54,6 +58,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         super().__init__(application=app)
         self.set_title("Linux Steam ModManager")
         self.set_default_size(1280, 800)
+        self.set_size_request(600, 420)
 
         self.engine = None
         self.games = _available_games()
@@ -124,16 +129,22 @@ class ModManagerWindow(Adw.ApplicationWindow):
         # Content: header with game name and Launch, then the game view
         content_view = Adw.ToolbarView()
         header = Adw.HeaderBar()
+        # Title area: the tab switcher for a game, a plain title otherwise
+        self._title_stack = Gtk.Stack()
+        self._title_stack.set_hhomogeneous(False)
         self._window_title = Adw.WindowTitle(title="Linux Steam ModManager")
-        header.set_title_widget(self._window_title)
-
-        self.launch_btn = icon_label_button("Launch", "media-playback-start-symbolic")
-        self.launch_btn.add_css_class("suggested-action")
-        self.launch_btn.set_tooltip_text("Launch game via Steam")
-        self.launch_btn.set_sensitive(False)
-        self.launch_btn.connect("clicked", self._on_launch_game)
-        header.pack_end(self.launch_btn)
+        self._title_stack.add_named(self._window_title, "title")
+        header.set_title_widget(self._title_stack)
         content_view.add_top_bar(header)
+
+        self.hero = GameHero()
+        self.hero.set_visible(False)
+        self.launch_btn = self.hero.launch_btn
+        self.launch_btn.connect("clicked", self._on_launch_game)
+
+        load_profile_action = Gio.SimpleAction.new("load-profile", GLib.VariantType.new("s"))
+        load_profile_action.connect("activate", lambda a, p: load_profile(self, p.get_string()))
+        self.add_action(load_profile_action)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content_view.set_content(content)
@@ -176,8 +187,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
         view_switcher = Adw.ViewSwitcher()
         view_switcher.set_stack(self._view_stack)
         view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
-        game_view.append(view_switcher)
-        game_view.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self._title_stack.add_named(view_switcher, "switcher")
+        self._title_stack.set_visible_child_name("title")
+        game_view.append(self.hero)
         game_view.append(self._view_stack)
         self._content_stack.add_named(game_view, "game")
 
@@ -275,8 +287,12 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         self._game_slug = slug
         self.set_title(f"Linux Steam ModManager — {name}")
-        self._window_title.set_title(name)
         self._content_page.set_title(name)
+        self._title_stack.set_visible_child_name("switcher")
+        self.hero.set_game(name)
+        self.hero.set_engine_status(self._engine_status_text())
+        self.hero.set_visible(True)
+        self._load_game_art(slug)
         self.split_view.set_show_content(True)
         for row in self._iter_game_rows():
             if getattr(row, "_slug", None) == slug:
@@ -303,6 +319,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     def _show_help(self):
         self._content_stack.set_visible_child_name("help")
+        self._title_stack.set_visible_child_name("title")
         self._window_title.set_title("Help and About")
         self._window_title.set_subtitle("")
         self.split_view.set_show_content(True)
@@ -312,6 +329,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._window_title.set_title("Linux Steam ModManager")
         self._window_title.set_subtitle("")
         self._content_page.set_title("Linux Steam ModManager")
+        self._title_stack.set_visible_child_name("title")
+        self.hero.set_visible(False)
         self.launch_btn.set_sensitive(False)
 
     def _init_steam_path(self):
@@ -325,6 +344,45 @@ class ModManagerWindow(Adw.ApplicationWindow):
             nxm_url = self._pending_nxm
             self._pending_nxm = None
             GLib.idle_add(self._handle_startup_nxm, nxm_url)
+
+    def _engine_status_text(self) -> str:
+        engine = self.engine
+        if engine is None:
+            return ""
+        try:
+            if getattr(engine, "has_framework_setup", False):
+                fw = getattr(engine, "framework_name", "Framework")
+                return f"{fw} installed" if engine.is_framework_installed() else f"{fw} not installed"
+            if getattr(engine, "has_script_extender", False):
+                se_name = engine.profile.get("script_extender", {}).get("name", "Script Extender")
+                paths = getattr(engine, "paths", None)
+                loader = getattr(paths, "se_loader", None) if paths else None
+                return f"{se_name} installed" if loader and loader.exists() else f"{se_name} not installed"
+        except Exception:
+            return ""
+        return ""
+
+    def _load_game_art(self, slug: str) -> None:
+        """Steam art for the header: local cache first, one download at most."""
+        app_id = str((self.engine.profile or {}).get("steam_app_id") or "") if self.engine else ""
+        if not app_id.isdigit():
+            self.hero.set_art(None)
+            return
+        local = steam_art.find_local(get_steam_root(), app_id, "hero")
+        self.hero.set_art(local)
+        if local is not None or not get_download_game_art():
+            return
+
+        def _run():
+            path = steam_art.download(app_id, "hero")
+            if path is not None:
+                _idle_once(self._on_game_art_ready, slug, path)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _on_game_art_ready(self, slug: str, path) -> None:
+        if self._game_slug == slug:
+            self.hero.set_art(path)
 
     def _focus_games_list(self):
         if self._game_slug is None:
@@ -358,12 +416,6 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
         header_box.append(build_bulk_toggle_buttons(self))
-
-        self.active_set_label = Gtk.Label(label="No profile")
-        self.active_set_label.add_css_class("dim-label")
-        self.active_set_label.add_css_class("caption")
-        self.active_set_label.set_valign(Gtk.Align.CENTER)
-        header_box.append(self.active_set_label)
 
         panel.append(header_box)
 
@@ -530,20 +582,21 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._update_active_set_label()
 
     def _update_active_set_label(self):
-        if not self._game_slug:
-            self.active_set_label.set_text("No profile")
-            return
-        name = _prof.get_active(self._game_slug)
-        if not name:
-            self.active_set_label.set_text("No profile")
+        """Profile menu and mod counts in the game header."""
+        if not self._game_slug or not self.engine:
+            self.hero.set_profiles([], None)
+            self.hero.set_counts(0, 0)
             return
         try:
-            mods = self.engine.list_mods() if self.engine else []
+            mods = self.engine.list_mods()
         except Exception:
             mods = []
         current = [m["name"] for m in mods if m.get("active")]
-        dirty = _prof.is_dirty(self._game_slug, name, current)
-        self.active_set_label.set_text(f"Profile: {name}{' (changed)' if dirty else ''}")
+        self.hero.set_counts(len(mods), len(current))
+        name = _prof.get_active(self._game_slug)
+        names = list(_prof.SYSTEM_PROFILES) + list(_prof.load_all(self._game_slug))
+        dirty = bool(name) and _prof.is_dirty(self._game_slug, name, current)
+        self.hero.set_profiles(names, name, dirty)
 
     def _mods_filter_func(self, row: Gtk.ListBoxRow) -> bool:
         query = self.mods_search.get_text().strip().lower()

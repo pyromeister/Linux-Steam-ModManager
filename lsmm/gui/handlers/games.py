@@ -1,6 +1,7 @@
 """Game list panel builder and management handlers."""
 
 import shutil
+import threading
 from pathlib import Path
 
 import gi
@@ -10,8 +11,10 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gtk, Gio, Pango
 
 from lsmm.gui.widgets.buttons import icon_label_button
-from lsmm.core.config import GAMES_DIR
+from lsmm.core import steam_art
+from lsmm.core.config import GAMES_DIR, get_download_game_art, get_steam_root
 from lsmm.core.utils import available_games
+from lsmm.gui.handlers.updates import _idle_once
 
 
 def _list_store_from_filter(f: Gtk.FileFilter) -> Gio.ListStore:
@@ -88,16 +91,55 @@ def _mods_subtitle(count: int) -> str:
     return "1 mod" if count == 1 else f"{count} mods"
 
 
-def _capsule(name: str) -> Gtk.Widget:
-    """Portrait placeholder for the game's Steam art (real art: #156)."""
+CAPSULE_W, CAPSULE_H = 32, 48
+
+
+class _CapsulePicture(Gtk.Picture):
+    """Fixed-size portrait; a plain Gtk.Picture would ask for 600x900."""
+
+    def do_measure(self, orientation, for_size):
+        size = CAPSULE_H if orientation == Gtk.Orientation.VERTICAL else CAPSULE_W
+        return size, size, -1, -1
+
+
+def _capsule(name: str, art: Path | None = None) -> Gtk.Widget:
+    """The game's portrait Steam art, or its initial when there is none."""
+    if art is not None:
+        pic = _CapsulePicture()
+        pic.set_filename(str(art))
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_can_shrink(True)
+        pic.set_size_request(CAPSULE_W, CAPSULE_H)
+        pic.add_css_class("game-capsule-art")
+        pic.set_overflow(Gtk.Overflow.HIDDEN)
+        pic.set_valign(Gtk.Align.CENTER)
+        return pic
     initial = Gtk.Label(label=(name[:1] or "?").upper())
     initial.add_css_class("game-capsule")
-    initial.set_size_request(32, 44)
+    initial.set_size_request(CAPSULE_W, CAPSULE_H)
     initial.set_valign(Gtk.Align.CENTER)
     return initial
 
 
-def make_game_row(win, slug: str, name: str, mod_count: int) -> Gtk.ListBoxRow:
+def _app_id(slug: str) -> str:
+    try:
+        from lsmm.core.config import load_profile
+        return str(load_profile(slug).get("steam_app_id") or "")
+    except Exception:
+        return ""
+
+
+def set_row_art(row: Gtk.ListBoxRow, art: Path) -> None:
+    """Swap the placeholder of an existing row for the downloaded art."""
+    box = row.get_child()
+    old = box.get_first_child() if box is not None else None
+    if old is None:
+        return
+    box.remove(old)
+    box.prepend(_capsule(row._name, art))
+
+
+def make_game_row(win, slug: str, name: str, mod_count: int, art: Path | None = None) -> Gtk.ListBoxRow:
     row = Gtk.ListBoxRow()
     row._slug = slug
     row._name = name
@@ -106,7 +148,7 @@ def make_game_row(win, slug: str, name: str, mod_count: int) -> Gtk.ListBoxRow:
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     box.set_margin_top(4)
     box.set_margin_bottom(4)
-    box.append(_capsule(name))
+    box.append(_capsule(name, art))
 
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     text.set_valign(Gtk.Align.CENTER)
@@ -160,13 +202,39 @@ def refresh_games(win):
         win.games_list.remove(child)
     win.games = available_games()
     counts = _mod_counts()
+    steam_root = get_steam_root()
+    missing: list[tuple[str, str]] = []
     for slug, name in win.games:
-        win.games_list.append(make_game_row(win, slug, name, counts.get(slug, 0)))
+        app_id = _app_id(slug)
+        art = steam_art.find_local(steam_root, app_id, "capsule") if app_id.isdigit() else None
+        if art is None and app_id.isdigit():
+            missing.append((slug, app_id))
+        win.games_list.append(make_game_row(win, slug, name, counts.get(slug, 0), art))
+    if missing and get_download_game_art():
+        _download_capsules(win, missing)
     if win._game_slug:
         for row in win._iter_game_rows():
             if row._slug == win._game_slug:
                 win.games_list.select_row(row)
                 break
+
+
+def _download_capsules(win, missing: list[tuple[str, str]]) -> None:
+    """Fetch missing portraits in one worker; each game at most once per run."""
+    def _run():
+        for slug, app_id in missing:
+            path = steam_art.download(app_id, "capsule")
+            if path is not None:
+                _idle_once(_apply_capsule, win, slug, path)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _apply_capsule(win, slug: str, path: Path) -> None:
+    for row in win._iter_game_rows():
+        if getattr(row, "_slug", None) == slug:
+            set_row_art(row, path)
+            break
 
 
 def on_game_row_activated(win, row):

@@ -17,3 +17,41 @@ button:focus-visible {
     outline: 2px solid @accent_color;
     outline-offset: 2px;
 }
+
+/* Game header band (#156): Steam art with a scrim so text stays readable */
+.game-hero {
+    background-color: #1e1e22;
+    color: white;
+}
+.game-hero.no-art {
+    background-color: shade(@accent_bg_color, 0.35);
+}
+.game-hero-scrim {
+    background-image: linear-gradient(to bottom, alpha(black, 0.15), alpha(black, 0.75));
+}
+.game-hero-title {
+    font-size: 30px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: white;
+}
+.game-hero-meta {
+    color: alpha(white, 0.85);
+}
+.game-hero-pill > button {
+    color: white;
+    background-color: alpha(white, 0.14);
+    min-height: 28px;
+    padding: 0 10px;
+}
+.game-hero-pill > button:hover {
+    background-color: alpha(white, 0.22);
+}
+.game-hero button.pill {
+    min-height: 44px;
+    padding: 0 26px;
+}
+
+picture.game-capsule-art {
+    border-radius: 4px;
+}

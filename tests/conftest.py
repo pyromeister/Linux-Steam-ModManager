@@ -95,3 +95,16 @@ def reset_activity():
     ACTIVITY.clear()
     yield
     ACTIVITY.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_game_art_downloads(monkeypatch):
+    """Keep GUI tests from starting Steam art downloads (#156).
+
+    Tests of the downloader itself raise the budget again.
+    """
+    from lsmm.core import steam_art
+    steam_art.reset_for_tests()
+    monkeypatch.setattr(steam_art, "MAX_DOWNLOADS_PER_RUN", 0)
+    yield
+    steam_art.reset_for_tests()

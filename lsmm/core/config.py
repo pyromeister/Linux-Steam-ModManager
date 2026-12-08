@@ -82,6 +82,17 @@ def save_check_updates_on_launch(enabled: bool) -> None:
     _save_app_config(config)
 
 
+def get_download_game_art() -> bool:
+    """Fetch Steam art that is missing from the local Steam cache (#156)."""
+    return _load_app_config().get("download_game_art", True)
+
+
+def save_download_game_art(enabled: bool) -> None:
+    config = _load_app_config()
+    config["download_game_art"] = enabled
+    _save_app_config(config)
+
+
 def get_path_overrides(app_id: str) -> dict:
     return _load_app_config().get("path_overrides", {}).get(str(app_id), {})
 

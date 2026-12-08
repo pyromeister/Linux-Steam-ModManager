@@ -395,3 +395,22 @@ def test_icon_label_button_keeps_label():
     btn = icon_label_button("Install", "list-add-symbolic")
     assert button_label(btn) == "Install"
     assert button_label(Gtk.Button(label="Plain")) == "Plain"
+
+
+def test_game_hero_texts():
+    from lsmm.gui.widgets.game_hero import GameHero
+    hero = GameHero()
+    hero.set_game("Cyberpunk 2077")
+    hero.set_counts(34, 29)
+    assert hero.count_label.get_label() == "34 mods, 29 on"
+    hero.set_counts(0, 0)
+    assert hero.count_label.get_label() == "No mods yet"
+    hero.set_profiles(["Vanilla", "All Mods", "Night City"], "Night City", True)
+    assert hero.profile_btn.get_label() == "Profile: Night City (changed)"
+    assert hero.profile_menu.get_n_items() == 3
+    hero.set_profiles([], None)
+    assert hero.profile_btn.get_label() == "No profile"
+    hero.set_art(None)
+    assert hero.has_css_class("no-art")
+    hero.set_engine_status("")
+    assert not hero.engine_label.get_visible()

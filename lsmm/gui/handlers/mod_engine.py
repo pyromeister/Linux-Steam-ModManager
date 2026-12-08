@@ -82,7 +82,7 @@ def build_mod_engine_tab(win) -> Gtk.Widget:
     # ── Panel header: "Mod Engine" fixed left + "Game · SE" right ───────────
     panel_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     panel_hdr.set_margin_bottom(4)
-    _hdr_title = Gtk.Label(label="Mod Engine")
+    _hdr_title = Gtk.Label(label="Engine")
     _hdr_title.add_css_class("heading")
     _hdr_title.set_hexpand(True)
     _hdr_title.set_xalign(0)
