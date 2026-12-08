@@ -64,7 +64,7 @@ class ModRow(Gtk.ListBoxRow):
     """
 
     def __init__(self, mod: dict, on_toggle, *, update_version: str | None = None,
-                 on_update=None, on_uninstall=None):
+                 on_update=None, on_uninstall=None, on_select=None):
         super().__init__()
         self.mod_name = mod["name"]
         self.group = mod_group(mod)
@@ -79,6 +79,17 @@ class ModRow(Gtk.ListBoxRow):
         box.set_margin_bottom(8)
         self.set_child(box)
 
+        name = mod["name"]
+        # Selection mode (#159): a check box in front, hidden until needed
+        self.selectable = on_select is not None and not (self.group == GROUP_FRAMEWORKS and self.is_active)
+        self._select = Gtk.CheckButton()
+        self._select.set_valign(Gtk.Align.CENTER)
+        self._select.set_visible(False)
+        self._select.update_property([Gtk.AccessibleProperty.LABEL], [f"Select {name}"])
+        if on_select is not None:
+            self._select.connect("toggled", lambda b: on_select(name, b.get_active()))
+        box.append(self._select)
+
         label_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         label_box.set_hexpand(True)
         label_box.set_valign(Gtk.Align.CENTER)
@@ -88,6 +99,7 @@ class ModRow(Gtk.ListBoxRow):
         self._title.set_xalign(0)
         self._title.set_ellipsize(Pango.EllipsizeMode.END)
         label_box.append(self._title)
+        self._suffixes: list[Gtk.Widget] = []
 
         subtitle = mod_subtitle(mod)
         if subtitle:
@@ -98,7 +110,6 @@ class ModRow(Gtk.ListBoxRow):
             sub.add_css_class("caption")
             label_box.append(sub)
 
-        name = mod["name"]
         if update_version and on_update is not None:
             pill = Gtk.Button(label=f"Update to {str(update_version).lstrip('v')}")
             pill.add_css_class("pill")
@@ -107,6 +118,7 @@ class ModRow(Gtk.ListBoxRow):
             pill.set_tooltip_text(f"Install the newer version of {name}")
             pill.connect("clicked", lambda _b: on_update(name))
             box.append(pill)
+            self._suffixes.append(pill)
 
         self._switch = None
         if self.group == GROUP_FRAMEWORKS and self.is_active:
@@ -116,6 +128,7 @@ class ModRow(Gtk.ListBoxRow):
             always.add_css_class("caption")
             always.set_valign(Gtk.Align.CENTER)
             box.append(always)
+            self._suffixes.append(always)
             on_uninstall = None
         else:
             self._switch = Gtk.Switch()
@@ -125,6 +138,7 @@ class ModRow(Gtk.ListBoxRow):
             self._switch.connect("notify::active", lambda sw, _p: on_toggle(name, sw.get_active()))
             self._switch.connect("notify::active", _dim_title, self._title)
             box.append(self._switch)
+            self._suffixes.append(self._switch)
         self._set_dimmed(not self.is_active)
 
         url = nexus_url(mod)
@@ -136,11 +150,13 @@ class ModRow(Gtk.ListBoxRow):
             menu_btn.set_tooltip_text("More actions")
             menu_btn.set_popover(_row_popover(name, url, on_uninstall))
             box.append(menu_btn)
+            self._suffixes.append(menu_btn)
         else:
             # keep the switches in one column
             spacer = Gtk.Box()
             spacer.set_size_request(34, -1)
             box.append(spacer)
+            self._suffixes.append(spacer)
 
     def _set_dimmed(self, dimmed: bool) -> None:
         if dimmed:
@@ -148,7 +164,22 @@ class ModRow(Gtk.ListBoxRow):
         else:
             self._title.remove_css_class("dim-label")
 
+    def set_selecting(self, on: bool) -> None:
+        """Show the check box instead of switch and menu, or back."""
+        self._select.set_visible(on and self.selectable)
+        if not on:
+            self._select.set_active(False)
+        for widget in self._suffixes:
+            widget.set_visible(not on)
+
+    @property
+    def selected(self) -> bool:
+        return self._select.get_active()
+
     def toggle(self) -> None:
+        if self._select.get_visible():
+            self._select.set_active(not self._select.get_active())
+            return
         if self._switch is not None:
             self._switch.set_active(not self._switch.get_active())
 

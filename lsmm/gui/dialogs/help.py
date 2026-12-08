@@ -94,13 +94,13 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
         ("Profiles tab",
          "Save the current mod selection as a named profile. Load a profile to restore "
          "a previous mod set and load order."),
-        ("Mod Engine tab",
+        ("Engine tab",
          "Download and configure the Script Extender (SFSE/SKSE/F4SE) or BepInEx. "
          "After setup, copy the shown launch option into Steam → game Properties → Launch Options."),
-        ("Install",
+        ("Add Mod",
          "Select one or more .zip / .7z / .rar archives. "
          "Files are extracted and placed in the game's Data/ folder automatically."),
-        ("Import from Nexus…",
+        ("Add Mod › From Nexus Link…",
          "Paste an nxm:// link from the Nexus Mods website. "
          "Requires a free API key (nexusmods.com → Account → API Keys)."),
         ("Custom game profiles",

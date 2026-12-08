@@ -175,3 +175,38 @@ def test_active_framework_has_no_switch_and_no_uninstall():
     assert toggled == []
     off = ModRow({"name": "RED4ext", "active": False, "kind": "framework"}, lambda n, a: None)
     assert _find(off, Gtk.Switch) is not None
+
+
+def test_disable_selected_uses_one_batch_call(monkeypatch):
+    import threading
+    from lsmm.gui.handlers import selection
+    win = MagicMock()
+    win._game_slug = "cp"
+    win.engine.set_mods_active.return_value = {}
+    monkeypatch.setattr(threading, "Thread", lambda target, daemon: MagicMock(start=target))
+    calls = []
+    monkeypatch.setattr(selection.GLib, "idle_add", lambda fn, *a: calls.append((fn, a)))
+    selection.disable_selected(win, ["A", "B"])
+    win.engine.set_mods_active.assert_called_once_with(["A", "B"], False)
+    fn, args = calls[-1]
+    fn(*args)
+    win._toast.assert_called_with("Disabled 2 Mods")
+    win._end_selection.assert_called_once()
+
+
+def test_uninstall_selected_runs_each_once(monkeypatch):
+    import threading
+    from lsmm.gui.handlers import selection
+    win = MagicMock()
+    win._game_slug = "cp"
+    win.engine.uninstall.side_effect = [None, RuntimeError("busy")]
+    monkeypatch.setattr(threading, "Thread", lambda target, daemon: MagicMock(start=target))
+    calls = []
+    monkeypatch.setattr(selection.GLib, "idle_add", lambda fn, *a: calls.append((fn, a)))
+    monkeypatch.setattr(selection.ACTIVITY, "add", lambda *a, **k: None)
+    selection.uninstall_selected(win, ["A", "B"])
+    assert win.engine.uninstall.call_count == 2
+    fn, args = calls[-1]
+    fn(*args)
+    msg = win._toast.call_args[0][0]
+    assert msg.startswith("Uninstalled 1 Mod, failed: B (busy)")

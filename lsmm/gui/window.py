@@ -26,6 +26,9 @@ from lsmm.gui.widgets.mod_row import (
 from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.gui.widgets.game_hero import GameHero
 from lsmm.gui.handlers.profiles import load_profile
+from lsmm.gui.handlers.selection import (
+    confirm_uninstall_selected, disable_selected, mods_label,
+)
 from lsmm.gui.handlers.updates import _idle_once
 from lsmm.core import steam_art
 from lsmm.gui.widgets.activity_panel import build_activity_tab
@@ -138,7 +141,24 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._window_title = Adw.WindowTitle(title="Linux Steam ModManager")
         self._title_stack.add_named(self._window_title, "title")
         header.set_title_widget(self._title_stack)
+
+        add_menu = Gio.Menu()
+        add_menu.append("From File…", "win.install-from-file")
+        add_menu.append("From Nexus Link…", "win.import-nxm")
+        self.install_btn = Adw.SplitButton()
+        self.install_btn.set_child(Adw.ButtonContent(label="Add Mod", icon_name="list-add-symbolic"))
+        self.install_btn.set_menu_model(add_menu)
+        self.install_btn.set_tooltip_text("Install mod archives (.zip, .7z, .rar)")
+        self.install_btn.set_dropdown_tooltip("More ways to add mods")
+        self.install_btn.connect("clicked", self._on_install)
+        self.install_btn.set_sensitive(False)
+        header.pack_end(self.install_btn)
         content_view.add_top_bar(header)
+
+        for name, handler in (("install-from-file", self._on_install), ("import-nxm", self._on_nxm_import)):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", lambda a, p, h=handler: h(None))
+            self.add_action(act)
 
         self.hero = GameHero()
         self.hero.set_visible(False)
@@ -220,11 +240,21 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.progress_bar.set_visible(False)
         status_bar.append(self.progress_bar)
 
-        content.append(status_bar)
+        # Only shown while something runs: idle it just said "Ready" (#159)
+        self._status_revealer = Gtk.Revealer()
+        self._status_revealer.set_child(status_bar)
+        self._status_revealer.set_reveal_child(False)
+        content.append(self._status_revealer)
+        self.status_label.connect("notify::label", lambda *_: self._update_status_visibility())
+        self.progress_bar.connect("notify::visible", lambda *_: self._update_status_visibility())
         self._pulse_source_id: int | None = None
 
         # Populate profiles tab initial state
         refresh_profiles_tab(self)
+
+    def _update_status_visibility(self) -> None:
+        busy = self.status_label.get_label() not in ("", "Ready") or self.progress_bar.get_visible()
+        self._status_revealer.set_reveal_child(busy)
 
     # ── Thin delegators (external handlers call these via win._refresh_*) ────────
 
@@ -452,6 +482,21 @@ class ModManagerWindow(Adw.ApplicationWindow):
             chips.append(chip)
         self._filter_buttons["updates"].set_visible(False)
         tools.append(chips)
+
+        self.update_btn = icon_label_button("Check for Updates", "view-refresh-symbolic")
+        self.update_btn.add_css_class("flat")
+        self.update_btn.set_tooltip_text("Check Nexus Mods for updates to installed mods")
+        self.update_btn.connect("clicked", self._on_check_updates)
+        self.update_btn.set_sensitive(False)
+        tools.append(self.update_btn)
+
+        self.select_btn = Gtk.ToggleButton()
+        self.select_btn.set_icon_name("selection-mode-symbolic")
+        self.select_btn.add_css_class("flat")
+        self.select_btn.set_tooltip_text("Select Mods")
+        self.select_btn.connect("toggled", self._on_select_toggled)
+        self.select_btn.set_sensitive(False)
+        tools.append(self.select_btn)
         panel.append(tools)
 
         self.mods_content_stack = Gtk.Stack()
@@ -461,7 +506,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         empty_status = Adw.StatusPage()
         empty_status.set_icon_name("package-x-generic-symbolic")
         empty_status.set_title("No mods installed")
-        empty_status.set_description("Select a game and click + Install to add mods")
+        empty_status.set_description("Use Add Mod at the top to install mod archives or Nexus links")
         self.mods_content_stack.add_named(empty_status, "empty")
 
         scroll = Gtk.ScrolledWindow()
@@ -490,42 +535,80 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_group.set_visible(False)
         panel.append(self._tracked_group)
 
-        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_box.set_margin_start(12)
-        btn_box.set_margin_end(12)
-        btn_box.set_margin_top(12)
-        btn_box.set_margin_bottom(12)
-
-        self.install_btn = icon_label_button("Install", "list-add-symbolic")
-        self.install_btn.add_css_class("suggested-action")
-        self.install_btn.connect("clicked", self._on_install)
-        self.install_btn.set_hexpand(True)
-        self.install_btn.set_sensitive(False)
-        btn_box.append(self.install_btn)
-
-        self.uninstall_btn = icon_label_button("Uninstall", "user-trash-symbolic")
-        self.uninstall_btn.add_css_class("destructive-action")
-        self.uninstall_btn.connect("clicked", self._on_uninstall)
-        self.uninstall_btn.set_hexpand(True)
-        self.uninstall_btn.set_sensitive(False)
-        btn_box.append(self.uninstall_btn)
-
-        self.nxm_btn = Gtk.Button(label="Import from Nexus…")
-        self.nxm_btn.set_tooltip_text("Import mod via Nexus nxm:// link")
-        self.nxm_btn.connect("clicked", self._on_nxm_import)
-        self.nxm_btn.set_hexpand(True)
-        self.nxm_btn.set_sensitive(False)
-        btn_box.append(self.nxm_btn)
-
-        self.update_btn = Gtk.Button(label="Check Updates")
-        self.update_btn.set_tooltip_text("Check Nexus Mods for updates to installed mods")
-        self.update_btn.connect("clicked", self._on_check_updates)
-        self.update_btn.set_hexpand(True)
-        self.update_btn.set_sensitive(False)
-        btn_box.append(self.update_btn)
-
-        panel.append(btn_box)
+        # Selection mode action bar (#159)
+        self._selection_bar = Gtk.ActionBar()
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self._end_selection())
+        self._selection_bar.pack_start(cancel)
+        self._selection_label = Gtk.Label(label="Select mods")
+        self._selection_bar.set_center_widget(self._selection_label)
+        self._uninstall_selected_btn = Gtk.Button(label="Uninstall…")
+        self._uninstall_selected_btn.add_css_class("destructive-action")
+        self._uninstall_selected_btn.connect(
+            "clicked", lambda _b: confirm_uninstall_selected(self, sorted(self._selected_mods)))
+        self._selection_bar.pack_end(self._uninstall_selected_btn)
+        self._disable_selected_btn = Gtk.Button(label="Disable")
+        self._disable_selected_btn.connect(
+            "clicked", lambda _b: disable_selected(self, sorted(self._selected_mods)))
+        self._selection_bar.pack_end(self._disable_selected_btn)
+        self._selection_revealer = Gtk.Revealer()
+        self._selection_revealer.set_child(self._selection_bar)
+        self._selection_revealer.set_reveal_child(False)
+        panel.append(self._selection_revealer)
+        self._selecting = False
+        self._selected_mods: set[str] = set()
+        self._update_selection_bar()
         return panel
+
+    # ── Selection mode ────────────────────────────────────────────────────────
+
+    def _iter_mod_rows(self):
+        row = self.mods_list.get_first_child()
+        while row is not None:
+            if isinstance(row, ModRow):
+                yield row
+            row = row.get_next_sibling()
+
+    def _on_select_toggled(self, btn) -> None:
+        if btn.get_active():
+            self._start_selection()
+        else:
+            self._end_selection()
+
+    def _start_selection(self) -> None:
+        self._selecting = True
+        self._selected_mods.clear()
+        for row in self._iter_mod_rows():
+            row.set_selecting(True)
+        self._selection_revealer.set_reveal_child(True)
+        if not self.select_btn.get_active():
+            self.select_btn.set_active(True)
+        self._update_selection_bar()
+
+    def _end_selection(self) -> None:
+        self._selecting = False
+        for row in self._iter_mod_rows():
+            row.set_selecting(False)
+        self._selected_mods.clear()
+        self._selection_revealer.set_reveal_child(False)
+        if self.select_btn.get_active():
+            self.select_btn.set_active(False)
+        self._update_selection_bar()
+
+    def _on_mod_selected(self, name: str, selected: bool) -> None:
+        if selected:
+            self._selected_mods.add(name)
+        else:
+            self._selected_mods.discard(name)
+        self._update_selection_bar()
+
+    def _update_selection_bar(self) -> None:
+        n = len(self._selected_mods)
+        self._selection_label.set_label("Select mods" if n == 0 else f"{mods_label(n)} selected")
+        self._uninstall_selected_btn.set_label(f"Uninstall {mods_label(n)}…" if n else "Uninstall…")
+        self._disable_selected_btn.set_label(f"Disable {mods_label(n)}" if n else "Disable")
+        self._uninstall_selected_btn.set_sensitive(n > 0)
+        self._disable_selected_btn.set_sensitive(n > 0)
 
     def _on_tab_switched(self, stack, _param):
         if not self.engine:
@@ -545,6 +628,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _refresh_mods(self):
         while child := self.mods_list.get_first_child():
             self.mods_list.remove(child)
+        if self._selected_mods:
+            self._selected_mods.clear()
+            self._update_selection_bar()
 
         if not self.engine:
             self.mods_content_stack.set_visible_child_name("empty")
@@ -622,12 +708,16 @@ class ModManagerWindow(Adw.ApplicationWindow):
         if entry is not None and current and entry["old_version"] and current != entry["old_version"]:
             updates.pop(mod["name"], None)  # updated meanwhile
             entry = None
-        return ModRow(
+        row = ModRow(
             mod, self._on_toggle_mod,
             update_version=entry["new_version"] if entry else None,
             on_update=self._on_update_one,
             on_uninstall=self._confirm_uninstall,
+            on_select=self._on_mod_selected,
         )
+        if self._selecting:
+            row.set_selecting(True)
+        return row
 
     def _mods_header_func(self, row, before) -> None:
         group = getattr(row, "group", GROUP_MODS)
@@ -751,9 +841,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _update_action_sensitivity(self):
         has_engine = self.engine is not None
         self.install_btn.set_sensitive(has_engine)
-        self.uninstall_btn.set_sensitive(has_engine)
-        self.nxm_btn.set_sensitive(has_engine)
         self.update_btn.set_sensitive(has_engine)
+        self.select_btn.set_sensitive(has_engine)
+        for name in ("install-from-file", "import-nxm"):
+            action = self.lookup_action(name)
+            if action is not None:
+                action.set_enabled(has_engine)
+        if not has_engine and self._selecting:
+            self._end_selection()
         from lsmm.gui.handlers.bulk_toggle import update_bulk_toggle_sensitivity
         update_bulk_toggle_sensitivity(self)
 
@@ -782,16 +877,6 @@ class ModManagerWindow(Adw.ApplicationWindow):
         install_batch(self, paths)
 
     # ── Uninstall ─────────────────────────────────────────────────────────────
-
-    def _on_uninstall(self, _btn):
-        if not self.engine:
-            return
-        row = self.mods_list.get_selected_row()
-        if not row or not isinstance(row, ModRow):
-            self._toast("Select a mod to uninstall")
-            return
-
-        self._confirm_uninstall(row.mod_name)
 
     def _confirm_uninstall(self, mod_name: str) -> None:
         if not self.engine:
