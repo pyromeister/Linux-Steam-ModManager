@@ -237,3 +237,19 @@ def test_mods_is_the_first_tab_and_shown_first(main_window):
     names = [pages.get_item(i).get_name() for i in range(pages.get_n_items())]
     assert names == ["mods", "load-order", "profiles", "mod-engine", "activity"]
     assert main_window._view_stack.get_visible_child_name() == "mods"
+
+
+def test_games_sidebar_stays_visible_on_deck(main_window):
+    """Issue #157: at 1280x800 the game list is a fixed sidebar, not an overlay."""
+    assert isinstance(main_window.split_view, Adw.NavigationSplitView)
+    assert not main_window.split_view.get_collapsed()
+    assert main_window.games_list.get_mapped()
+
+
+def test_main_menu_has_settings_and_help(main_window):
+    assert main_window.lookup_action("open-settings") is not None
+    assert main_window.lookup_action("show-help") is not None
+    assert main_window.lookup_action("remove-game") is not None
+    main_window.activate_action("win.show-help", None)
+    pump()
+    assert main_window._content_stack.get_visible_child_name() == "help"

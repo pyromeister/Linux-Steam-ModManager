@@ -193,7 +193,7 @@ def test_remove_active_game_resets_window(win, games_dir):
     games.do_remove_game(win, "skyrimse")
     assert not (games_dir / "skyrimse.json").exists()
     assert win.engine is None and win._game_slug is None
-    win.remove_game_btn.set_sensitive.assert_called_with(False)
+    win._show_no_game.assert_called_once()
     assert toasts(win) == ["Removed profile: skyrimse"]
 
 
@@ -205,13 +205,36 @@ def test_remove_missing_game_reports_error(win, games_dir):
 
 def test_refresh_games_selects_current(win, monkeypatch):
     win.games_list = Gtk.ListBox()
-    win.remove_game_btn = Gtk.Button()
     win._game_slug = "rimworld"
     monkeypatch.setattr(games, "available_games", lambda: [("skyrimse", "Skyrim SE"), ("rimworld", "RimWorld")])
     win._iter_game_rows = lambda: iter([win.games_list.get_row_at_index(i) for i in range(2)])
     games.refresh_games(win)
     assert win.games_list.get_selected_row()._slug == "rimworld"
-    assert win.remove_game_btn.get_sensitive()
+    assert win.games_list.get_selected_row()._name == "RimWorld"
+
+
+def test_game_row_shows_mod_count_and_remove_menu(win):
+    row = games.make_game_row(win, "rimworld", "RimWorld", 3)
+    labels = []
+    stack = [row]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.Label):
+            labels.append(w.get_label())
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    assert "RimWorld" in labels and "3 mods" in labels and "R" in labels
+    model = row._context_popover.get_menu_model()
+    assert model.get_item_attribute_value(0, "action", None).get_string() == "win.remove-game"
+    row._context_popover.unparent()
+
+
+def test_mods_subtitle():
+    assert games._mods_subtitle(0) == "No mods yet"
+    assert games._mods_subtitle(1) == "1 mod"
+    assert games._mods_subtitle(12) == "12 mods"
 
 
 # ── profiles ─────────────────────────────────────────────────────────────────

@@ -27,7 +27,7 @@ from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
 from lsmm.gui.handlers.updates import do_check_updates
 
-from lsmm.gui.handlers.games import build_games_panel, refresh_games
+from lsmm.gui.handlers.games import build_games_panel, confirm_remove_game, refresh_games
 from lsmm.gui.handlers.load_order import build_load_order_panel, refresh_load_order
 from lsmm.gui.handlers.profiles import build_profiles_tab, refresh_profiles_tab
 from lsmm.gui.handlers.mod_engine import build_mod_engine_tab, refresh_mod_engine_tab
@@ -78,12 +78,54 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.toast_overlay = Adw.ToastOverlay()
         self.set_content(self.toast_overlay)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.toast_overlay.set_child(root)
+        settings_action = Gio.SimpleAction.new("open-settings", None)
+        settings_action.connect("activate", lambda a, p: open_settings_dialog(self))
+        self.add_action(settings_action)
+        self.get_application().set_accels_for_action("win.open-settings", ["<Ctrl>comma"])
 
-        # ── Header bar ────────────────────────────────────────────────────────
+        help_action = Gio.SimpleAction.new("show-help", None)
+        help_action.connect("activate", lambda a, p: self._show_help())
+        self.add_action(help_action)
+
+        remove_game_action = Gio.SimpleAction.new("remove-game", GLib.VariantType.new("s"))
+        remove_game_action.connect(
+            "activate", lambda a, p: confirm_remove_game(self, p.get_string())
+        )
+        self.add_action(remove_game_action)
+
+        search_action = Gio.SimpleAction.new("focus-mods-search", None)
+        search_action.connect("activate", lambda a, p: self.mods_search.grab_focus())
+        self.add_action(search_action)
+        self.get_application().set_accels_for_action("win.focus-mods-search", ["<Ctrl>f"])
+
+        # ── Split view: games sidebar | selected game ────────────────────────
+        self.split_view = Adw.NavigationSplitView()
+        self.split_view.set_min_sidebar_width(240)
+        self.split_view.set_max_sidebar_width(300)
+        self.split_view.set_sidebar_width_fraction(0.22)
+        self.toast_overlay.set_child(self.split_view)
+
+        # Sidebar: header with main menu, game search, list, "Add Game"
+        sidebar_view = Adw.ToolbarView()
+        sidebar_header = Adw.HeaderBar()
+        main_menu = Gio.Menu()
+        main_menu.append("Settings", "win.open-settings")
+        main_menu.append("Help and About", "win.show-help")
+        menu_btn = Gtk.MenuButton()
+        menu_btn.set_icon_name("open-menu-symbolic")
+        menu_btn.set_menu_model(main_menu)
+        menu_btn.set_tooltip_text("Main Menu")
+        menu_btn.set_primary(True)
+        sidebar_header.pack_end(menu_btn)
+        sidebar_view.add_top_bar(sidebar_header)
+        sidebar_view.set_content(build_games_panel(self))
+        self.split_view.set_sidebar(Adw.NavigationPage.new(sidebar_view, "Games"))
+
+        # Content: header with game name and Launch, then the game view
+        content_view = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        root.append(header)
+        self._window_title = Adw.WindowTitle(title="Linux Steam ModManager")
+        header.set_title_widget(self._window_title)
 
         self.launch_btn = icon_label_button("Launch", "media-playback-start-symbolic")
         self.launch_btn.add_css_class("suggested-action")
@@ -91,102 +133,17 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.launch_btn.set_sensitive(False)
         self.launch_btn.connect("clicked", self._on_launch_game)
         header.pack_end(self.launch_btn)
-
-        settings_action = Gio.SimpleAction.new("open-settings", None)
-        settings_action.connect(
-            "activate",
-            lambda a, p: (self._close_games_flyout(), open_settings_dialog(self)),
-        )
-        self.add_action(settings_action)
-        self.get_application().set_accels_for_action("win.open-settings", ["<Ctrl>comma"])
-
-        search_action = Gio.SimpleAction.new("focus-mods-search", None)
-        search_action.connect("activate", lambda a, p: self.mods_search.grab_focus())
-        self.add_action(search_action)
-        self.get_application().set_accels_for_action("win.focus-mods-search", ["<Ctrl>f"])
-
-        # ── Body: nav rail + separator + content overlay ──────────────────────
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        body.set_vexpand(True)
-        root.append(body)
-
-        # ── Nav rail (72px) ───────────────────────────────────────────────────
-        nav_rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        nav_rail.set_size_request(72, -1)
-        nav_rail.add_css_class("navigation-sidebar")
-        body.append(nav_rail)
-
-        games_btn = Gtk.Button()
-        games_btn.set_size_request(-1, 64)
-        games_btn.set_tooltip_text("Choose game")
-        games_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        games_inner.set_valign(Gtk.Align.CENTER)
-        games_inner.append(Gtk.Image.new_from_icon_name("input-gaming-symbolic"))
-        games_lbl = Gtk.Label(label="Games")
-        games_lbl.add_css_class("caption")
-        games_inner.append(games_lbl)
-        games_btn.set_child(games_inner)
-        games_btn.connect("clicked", lambda _: self._toggle_games_flyout())
-        nav_rail.append(games_btn)
-
-        spacer = Gtk.Box()
-        spacer.set_vexpand(True)
-        nav_rail.append(spacer)
-
-        settings_btn = Gtk.Button()
-        settings_btn.set_icon_name("preferences-system-symbolic")
-        settings_btn.set_tooltip_text("Settings")
-        settings_btn.set_size_request(-1, 64)
-        settings_btn.connect("clicked", lambda _: (
-            self._close_games_flyout(),
-            open_settings_dialog(self),
-        ))
-        nav_rail.append(settings_btn)
-
-        help_btn = Gtk.Button()
-        help_btn.set_icon_name("help-about-symbolic")
-        help_btn.set_tooltip_text("Help")
-        help_btn.set_size_request(-1, 64)
-        help_btn.connect("clicked", lambda _: (
-            self._close_games_flyout(),
-            self._content_stack.set_visible_child_name("help"),
-        ))
-        nav_rail.append(help_btn)
-
-        # ── Separator ─────────────────────────────────────────────────────────
-        body.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-
-        # ── Content overlay (flyout + main content) ───────────────────────────
-        content_overlay = Gtk.Overlay()
-        content_overlay.set_hexpand(True)
-        body.append(content_overlay)
-
-        # Build games panel before overlay setup (sets win.games_list etc.)
-        games_panel = build_games_panel(self)
-        games_panel.set_size_request(220, -1)
-        games_panel.add_css_class("games-flyout-panel")
-        self.games_list.connect("row-activated", lambda lb, row: self._close_games_flyout())
-
-        self._flyout_backdrop = Gtk.Button()
-        self._flyout_backdrop.add_css_class("flat")
-        self._flyout_backdrop.set_hexpand(True)
-        self._flyout_backdrop.set_vexpand(True)
-        self._flyout_backdrop.set_visible(False)
-        self._flyout_backdrop.connect("clicked", lambda _: self._close_games_flyout())
-        content_overlay.add_overlay(self._flyout_backdrop)
-
-        self._flyout_revealer = Gtk.Revealer()
-        self._flyout_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT)
-        self._flyout_revealer.set_transition_duration(200)
-        self._flyout_revealer.set_halign(Gtk.Align.START)
-        self._flyout_revealer.set_valign(Gtk.Align.FILL)
-        self._flyout_revealer.set_child(games_panel)
-        self._flyout_revealer.set_reveal_child(False)
-        self._flyout_revealer.set_can_target(False)
-        content_overlay.add_overlay(self._flyout_revealer)
+        content_view.add_top_bar(header)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content_overlay.set_child(content)
+        content_view.set_content(content)
+        self._content_page = Adw.NavigationPage.new(content_view, "Linux Steam ModManager")
+        self.split_view.set_content(self._content_page)
+
+        # Narrow windows: only one pane at a time, back button in the header
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 820sp"))
+        narrow.add_setter(self.split_view, "collapsed", True)
+        self.add_breakpoint(narrow)
 
         # Content stack: game view / settings / help
         self._content_stack = Gtk.Stack()
@@ -318,6 +275,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         self._game_slug = slug
         self.set_title(f"Linux Steam ModManager — {name}")
+        self._window_title.set_title(name)
+        self._content_page.set_title(name)
+        self.split_view.set_show_content(True)
+        for row in self._iter_game_rows():
+            if getattr(row, "_slug", None) == slug:
+                if self.games_list.get_selected_row() is not row:
+                    self.games_list.select_row(row)
+                break
         self._content_stack.set_visible_child_name("game")
         self._update_load_order_panel()
         self._refresh_mods()
@@ -336,28 +301,22 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Steam path setup ──────────────────────────────────────────────────────
 
-    def _toggle_games_flyout(self):
-        if self._flyout_revealer.get_reveal_child():
-            self._close_games_flyout()
-        else:
-            self._open_games_flyout()
+    def _show_help(self):
+        self._content_stack.set_visible_child_name("help")
+        self._window_title.set_title("Help and About")
+        self._window_title.set_subtitle("")
+        self.split_view.set_show_content(True)
 
-    def _open_games_flyout(self):
-        self._flyout_revealer.set_can_target(True)
-        self._flyout_revealer.set_reveal_child(True)
-        self._flyout_backdrop.set_visible(True)
-        self._games_search.set_focusable(True)
-        GLib.idle_add(lambda: self._games_search.grab_focus() and False)
-
-    def _close_games_flyout(self):
-        self._flyout_revealer.set_reveal_child(False)
-        self._flyout_backdrop.set_visible(False)
-        self._games_search.set_focusable(False)
-        self._flyout_revealer.set_can_target(False)
+    def _show_no_game(self):
+        self.set_title("Linux Steam ModManager")
+        self._window_title.set_title("Linux Steam ModManager")
+        self._window_title.set_subtitle("")
+        self._content_page.set_title("Linux Steam ModManager")
+        self.launch_btn.set_sensitive(False)
 
     def _init_steam_path(self):
         self._refresh_games()
-        GLib.idle_add(self._open_games_flyout)
+        GLib.idle_add(self._focus_games_list)
         if get_steam_root() is None and get_nexus_api_key() is None:
             show_first_run_wizard(self)
         elif get_steam_root() is None:
@@ -366,6 +325,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
             nxm_url = self._pending_nxm
             self._pending_nxm = None
             GLib.idle_add(self._handle_startup_nxm, nxm_url)
+
+    def _focus_games_list(self):
+        if self._game_slug is None:
+            self.split_view.set_show_content(False)
+            row = self.games_list.get_row_at_index(0)
+            if row is not None:
+                row.grab_focus()
+        return False
 
     def _update_load_order_panel(self):
         has_lo = self.engine.has_load_order

@@ -1,7 +1,8 @@
-/* Games flyout panel — opaque sidebar background so overlay doesn't bleed through */
-.games-flyout-panel {
-    background-color: @sidebar_bg_color;
-    border-right: 1px solid @borders;
+/* Game list: portrait placeholder until the Steam art is shown (#156) */
+label.game-capsule {
+    border-radius: 4px;
+    background-color: alpha(@accent_bg_color, 0.25);
+    font-weight: 800;
 }
 
 /* Visible focus rings for keyboard/gamepad navigation (Steam Deck Game Mode) */
