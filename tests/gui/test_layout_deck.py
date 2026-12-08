@@ -94,6 +94,10 @@ def main_window(app, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "APP_CONFIG_PATH", tmp_path / "config.json")
     monkeypatch.setattr(config, "_STEAM_CANDIDATES", [])
     from lsmm.gui.window import ModManagerWindow
+    # No launch update check: from a git checkout it runs a real `git fetch`,
+    # and a commit landing on main during CI opened an "Update available"
+    # dialog in a later test (CI run #248).
+    monkeypatch.setattr(ModManagerWindow, "_check_for_update", lambda self: None)
     win = ModManagerWindow(app)
     win.present()
     pump(60)
