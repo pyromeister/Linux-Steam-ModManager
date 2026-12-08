@@ -60,6 +60,8 @@ def do_check_updates(window, api_key: str):
             return
         _check_running = True
 
+    slug = window._game_slug
+
     def run():
         global _check_running
         updates: list = []
@@ -94,6 +96,8 @@ def do_check_updates(window, api_key: str):
                 _check_running = False
             GLib.idle_add(window._progress_done)
             GLib.idle_add(window.status_label.set_text, "Ready")
+        if slug and hasattr(window, "set_known_updates"):
+            _idle_once(window.set_known_updates, slug, list(updates))
         _idle_once(show_update_results, window, updates, errors)
 
     threading.Thread(target=run, daemon=True).start()

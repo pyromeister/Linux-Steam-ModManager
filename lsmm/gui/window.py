@@ -20,7 +20,9 @@ from lsmm.core.utils import (
     available_games as _available_games,
     find_game_by_nexus_domain as _find_game_by_nexus_domain,
 )
-from lsmm.gui.widgets.mod_row import ModRow, PendingModRow
+from lsmm.gui.widgets.mod_row import (
+    GROUP_MODS, GROUP_ORDER, GROUP_TITLES, ModRow, PendingModRow, mod_group,
+)
 from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.gui.widgets.game_hero import GameHero
 from lsmm.gui.handlers.profiles import load_profile
@@ -71,6 +73,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_cache: dict = {}
         self._tracked_fetch_in_flight: set = set()
         self._tracked_rows: list = []  # get_first_child() hits Adwaita internals on PreferencesGroup
+        self._known_updates: dict[str, dict] = {}  # slug -> mod name -> last update check result
 
         self._build_ui()
         self._update_setup_btn()
@@ -419,13 +422,37 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         panel.append(header_box)
 
+        tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        tools.set_margin_start(12)
+        tools.set_margin_end(12)
+        tools.set_margin_bottom(8)
         self.mods_search = Gtk.SearchEntry()
-        self.mods_search.set_placeholder_text("Search mods…")
-        self.mods_search.set_margin_start(12)
-        self.mods_search.set_margin_end(12)
-        self.mods_search.set_margin_bottom(8)
+        self.mods_search.set_placeholder_text("Search mods")
+        self.mods_search.set_hexpand(True)
         self.mods_search.connect("search-changed", self._on_mods_search_changed)
-        panel.append(self.mods_search)
+        tools.append(self.mods_search)
+
+        # Filter chips: one active at a time
+        self._mods_filter = "all"
+        self._filter_buttons = {}
+        chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        chips.update_property([Gtk.AccessibleProperty.LABEL], ["Filter"])
+        first = None
+        for mode, label in (("all", "All"), ("on", "On"), ("off", "Off"), ("updates", "Updates")):
+            chip = Gtk.ToggleButton(label=label)
+            chip.add_css_class("pill")
+            chip.add_css_class("filter-chip")
+            if first is None:
+                first = chip
+                chip.set_active(True)
+            else:
+                chip.set_group(first)
+            chip.connect("toggled", self._on_filter_chip_toggled, mode)
+            self._filter_buttons[mode] = chip
+            chips.append(chip)
+        self._filter_buttons["updates"].set_visible(False)
+        tools.append(chips)
+        panel.append(tools)
 
         self.mods_content_stack = Gtk.Stack()
         self.mods_content_stack.set_vexpand(True)
@@ -447,6 +474,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.mods_list.set_margin_start(12)
         self.mods_list.set_margin_end(12)
         self.mods_list.set_filter_func(self._mods_filter_func)
+        self._group_headers = True
+        self.mods_list.set_header_func(self._mods_header_func)
         scroll.set_child(self.mods_list)
         self.mods_content_stack.add_named(scroll, "list")
 
@@ -567,19 +596,66 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 matched = id_to_mod.get(int(mid)) if mid else None
                 if matched:
                     shown_mod_names.add(matched["name"])
-                    self.mods_list.append(ModRow(matched, self._on_toggle_mod))
+                    self.mods_list.append(self._make_mod_row(matched))
                 else:
                     self.mods_list.append(PendingModRow(col_mod, game_domain))
 
             # Extra installed mods not in collection
             for mod in sorted(mods, key=lambda m: m["name"].lower()):
                 if mod["name"] not in shown_mod_names:
-                    self.mods_list.append(ModRow(mod, self._on_toggle_mod))
+                    self.mods_list.append(self._make_mod_row(mod))
+            self._group_headers = False
         else:
-            for mod in sorted(mods, key=lambda m: m["name"].lower()):
-                self.mods_list.append(ModRow(mod, self._on_toggle_mod))
+            order = {g: i for i, g in enumerate(GROUP_ORDER)}
+            for mod in sorted(mods, key=lambda m: (order[mod_group(m)], m["name"].lower())):
+                self.mods_list.append(self._make_mod_row(mod))
+            self._group_headers = True
 
+        self._update_filter_counts(mods)
+        self.mods_list.invalidate_headers()
         self._update_active_set_label()
+
+    def _make_mod_row(self, mod: dict) -> ModRow:
+        updates = self._known_updates.get(self._game_slug or "", {})
+        entry = updates.get(mod["name"])
+        current = str((mod.get("nexus") or {}).get("version") or "")
+        if entry is not None and current and entry["old_version"] and current != entry["old_version"]:
+            updates.pop(mod["name"], None)  # updated meanwhile
+            entry = None
+        return ModRow(
+            mod, self._on_toggle_mod,
+            update_version=entry["new_version"] if entry else None,
+            on_update=self._on_update_one,
+            on_uninstall=self._confirm_uninstall,
+        )
+
+    def _mods_header_func(self, row, before) -> None:
+        group = getattr(row, "group", GROUP_MODS)
+        prev = getattr(before, "group", GROUP_MODS) if before is not None else None
+        if not self._group_headers or group == prev:
+            row.set_header(None)
+            return
+        label = Gtk.Label(label=GROUP_TITLES[group])
+        label.set_xalign(0)
+        label.add_css_class("heading")
+        label.add_css_class("mods-group-header")
+        row.set_header(label)
+
+    def set_known_updates(self, slug: str, rows: list) -> None:
+        """Remember the last update check so rows can offer 'Update to …' (#158)."""
+        self._known_updates[slug] = {
+            r[0]: {"row": r, "new_version": r[2], "old_version": r[6] if len(r) > 6 else ""}
+            for r in rows
+        }
+        if slug == self._game_slug:
+            self._refresh_mods()
+
+    def _on_update_one(self, mod_name: str) -> None:
+        entry = self._known_updates.get(self._game_slug or "", {}).get(mod_name)
+        if entry is None:
+            return
+        from lsmm.gui.dialogs.update_results import show_update_results
+        show_update_results(self, [entry["row"]], [])
 
     def _update_active_set_label(self):
         """Profile menu and mod counts in the game header."""
@@ -599,12 +675,41 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.hero.set_profiles(names, name, dirty)
 
     def _mods_filter_func(self, row: Gtk.ListBoxRow) -> bool:
+        mode = self._mods_filter
+        if mode != "all":
+            if not isinstance(row, ModRow):
+                return False
+            if mode == "on" and not row.is_active:
+                return False
+            if mode == "off" and row.is_active:
+                return False
+            if mode == "updates" and not row.has_update:
+                return False
         query = self.mods_search.get_text().strip().lower()
         if not query:
             return True
         if isinstance(row, (ModRow, PendingModRow)):
             return query in row.mod_name.lower()
         return True
+
+    def _set_mods_filter(self, mode: str) -> None:
+        self._mods_filter = mode
+        self.mods_list.invalidate_filter()
+
+    def _update_filter_counts(self, mods: list) -> None:
+        on = sum(1 for m in mods if m.get("active"))
+        n_updates = len(self._known_updates.get(self._game_slug or "", {}))
+        self._filter_buttons["all"].set_label(f"All {len(mods)}")
+        self._filter_buttons["on"].set_label(f"On {on}")
+        self._filter_buttons["off"].set_label(f"Off {len(mods) - on}")
+        self._filter_buttons["updates"].set_label(f"Updates {n_updates}")
+        self._filter_buttons["updates"].set_visible(n_updates > 0)
+        if n_updates == 0 and self._mods_filter == "updates":
+            self._filter_buttons["all"].set_active(True)
+
+    def _on_filter_chip_toggled(self, chip, mode: str) -> None:
+        if chip.get_active():
+            self._set_mods_filter(mode)
 
     def _on_mods_search_changed(self, _entry):
         self.mods_list.invalidate_filter()
@@ -686,7 +791,11 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._toast("Select a mod to uninstall")
             return
 
-        mod_name = row.mod_name
+        self._confirm_uninstall(row.mod_name)
+
+    def _confirm_uninstall(self, mod_name: str) -> None:
+        if not self.engine:
+            return
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Uninstall mod?",

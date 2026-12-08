@@ -55,3 +55,19 @@ button:focus-visible {
 picture.game-capsule-art {
     border-radius: 4px;
 }
+
+/* Mod list (#158) */
+.mods-group-header {
+    margin: 14px 14px 6px 14px;
+}
+button.update-pill {
+    min-height: 26px;
+    padding: 0 12px;
+    font-weight: 600;
+    color: @accent_color;
+    background-color: alpha(@accent_bg_color, 0.15);
+}
+button.filter-chip {
+    min-height: 28px;
+    padding: 0 12px;
+}
