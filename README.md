@@ -29,7 +29,8 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 **Installation**
 - Install from `.zip`, `.7z`, and `.rar` archives with automatic structure detection
 - **NXM links** — click “Mod Manager Download” on Nexus Mods and let LSMM handle the download/install flow
-- FOMOD installer support for complex multi-choice mods
+- FOMOD installer support for complex multi-choice mods (also for NXM downloads)
+- Archives that ship alternative versions in separate folders ask which one to install; the choice is kept for updates
 - Conflict detection before install; backup + restore on uninstall
 - Archive cache for installed mods
 
@@ -161,6 +162,8 @@ lsmm --game starfield install ~/Downloads/SomeMod.zip
 lsmm --game starfield list
 lsmm --game starfield order
 lsmm --game starfield uninstall MyModName
+lsmm --game cyberpunk_2077 install ~/Downloads/Mod.zip --variant "Option A"  # archives with alternatives
+lsmm qa-report -o qa-report.md   # system facts for release QA, changes nothing
 ```
 
 Full command reference: [CLI Reference](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/CLI-Reference)
