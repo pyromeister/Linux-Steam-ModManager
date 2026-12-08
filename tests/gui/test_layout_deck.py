@@ -309,3 +309,9 @@ def test_add_mod_menu_actions_follow_engine(main_window):
     main_window._update_action_sensitivity()
     assert main_window.lookup_action("import-nxm").get_enabled()
     assert main_window.install_btn.get_sensitive()
+
+
+def test_select_button_has_visible_text(main_window):
+    """The selection mode button must not depend on one icon being in the theme."""
+    from lsmm.gui.widgets.buttons import button_label
+    assert button_label(main_window.select_btn) == "Select"
