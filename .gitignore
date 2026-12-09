@@ -55,5 +55,6 @@ docs/*
 !docs/QA.md
 !docs/release-notes-1.0.md
 !docs/screenshots/
+!docs/wiki/
 lsmm-roadmap.md
 backup/
