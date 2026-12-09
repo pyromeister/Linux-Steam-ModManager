@@ -87,7 +87,8 @@ def build_profiles_tab(win) -> Gtk.Widget:
     return panel
 
 
-def refresh_profiles_tab(win):
+def refresh_profiles_tab(win, mods: list | None = None):
+    """Rebuild the profile rows; ``mods`` may pass a mod list read just before."""
     if not win.engine or not win._game_slug:
         win._profiles_no_game.set_visible(True)
         win._profiles_scroll.set_visible(False)
@@ -109,7 +110,8 @@ def refresh_profiles_tab(win):
     installed: list[str] | None = None
     if win.engine:
         try:
-            mods = win.engine.list_mods()
+            if mods is None:
+                mods = win.engine.list_mods()
             mods_overview = (sum(1 for m in mods if m["active"]), len(mods))
             installed = [m["name"] for m in mods]
         except Exception:

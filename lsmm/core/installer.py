@@ -5,12 +5,14 @@ Tracks installed files in installed_mods.json for clean uninstall.
 Caches mod archives and backs up overwritten files for safe restore.
 """
 
+import copy
 import json
 import os
 import logging
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import zipfile
 from contextlib import contextmanager
@@ -435,14 +437,21 @@ def check_conflicts(
 
 # ── Manifest ─────────────────────────────────────────────────────────────────
 
-def _normalise_manifest_path(filename: str) -> str:
+def _normalise_manifest_path(filename: str, dir_cache: dict | None = None) -> str:
     path = Path(filename)
     if path.name in ("", ".", ".."):
         return str(path.resolve(strict=False))
-    return str(path.parent.resolve(strict=False) / path.name)
+    # Mods keep many files in the same few folders: resolve each folder once.
+    parent = str(path.parent)
+    resolved = dir_cache.get(parent) if dir_cache is not None else None
+    if resolved is None:
+        resolved = str(path.parent.resolve(strict=False))
+        if dir_cache is not None:
+            dir_cache[parent] = resolved
+    return os.path.join(resolved, path.name)
 
 
-def _resolve_manifest_paths(manifest: dict) -> tuple[dict, bool]:
+def _resolve_manifest_paths(manifest: dict, dir_cache: dict | None = None) -> tuple[dict, bool]:
     """Normalise file paths in manifest entries. Returns (manifest, changed).
 
     Only the directory part is resolved. The file itself may be a symlink
@@ -450,10 +459,12 @@ def _resolve_manifest_paths(manifest: dict) -> tuple[dict, bool]:
     rewrite a game path into a staging path, and the entry would no longer
     point at the game folder.
     """
+    if dir_cache is None:
+        dir_cache = {}
     changed = False
     for entry in manifest.values():
         files = entry.get("files", [])
-        resolved = [_normalise_manifest_path(f) for f in files]
+        resolved = [_normalise_manifest_path(f, dir_cache) for f in files]
         if resolved != files:
             entry["files"] = resolved
             changed = True
@@ -485,27 +496,68 @@ def _migrate_flat_manifest(flat: dict) -> dict:
     return raw
 
 
+# The parsed manifest, keyed by the file's identity. A game switch reads the
+# manifest several times (mod list, dates, conflicts, tabs); parsing it and
+# resolving thousands of paths each time made switching take seconds.
+_cache_lock = threading.Lock()
+_cache: tuple[tuple, dict] | None = None
+
+
+def _manifest_key(path: Path) -> tuple | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _cache_store(raw: dict) -> None:
+    global _cache
+    key = _manifest_key(MANIFEST_PATH)
+    with _cache_lock:
+        _cache = (key, copy.deepcopy(raw)) if key is not None else None
+
+
+def invalidate_manifest_cache() -> None:
+    global _cache
+    with _cache_lock:
+        _cache = None
+
+
 def _write_raw(raw: dict) -> None:
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = MANIFEST_PATH.with_name(MANIFEST_PATH.name + ".tmp")
     tmp.write_text(json.dumps(raw, indent=2))
     os.replace(tmp, MANIFEST_PATH)
+    _cache_store(raw)
 
 
 def load_raw_manifest() -> dict:
-    """The whole manifest file in the per-game format, migrating if needed."""
+    """The whole manifest file in the per-game format, migrating if needed.
+
+    Returns a fresh copy on every call: callers may change it freely.
+    """
+    global _cache
     _migrate_legacy_manifest()
-    if not MANIFEST_PATH.exists():
+    key = _manifest_key(MANIFEST_PATH)
+    if key is None:
         return _empty_raw()
+    with _cache_lock:
+        if _cache is not None and _cache[0] == key:
+            return copy.deepcopy(_cache[1])
     data = json.loads(MANIFEST_PATH.read_text())
     if data.get("format") == MANIFEST_FORMAT:
         data.setdefault("games", {})
         data.setdefault(UNASSIGNED, {})
-        changed = _resolve_manifest_paths(data[UNASSIGNED])[1]
+        dir_cache: dict = {}
+        changed = _resolve_manifest_paths(data[UNASSIGNED], dir_cache)[1]
         for game in data["games"].values():
-            changed = _resolve_manifest_paths(game)[1] or changed
+            changed = _resolve_manifest_paths(game, dir_cache)[1] or changed
         if changed:
             _write_raw(data)
+        else:
+            with _cache_lock:
+                _cache = (key, copy.deepcopy(data))
         return data
     _resolve_manifest_paths(data)
     raw = _migrate_flat_manifest(data)

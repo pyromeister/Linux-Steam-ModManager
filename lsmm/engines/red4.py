@@ -45,7 +45,6 @@ from lsmm.core.staging import (
     get_mod_staging_dir,
     is_staged,
     scan_staged,
-    staged_files,
     undeploy_mod,
 )
 from lsmm.engines.base import BaseEngine
@@ -62,6 +61,24 @@ MAX_FRAMEWORK_DOWNLOAD = 256 * 1024 * 1024
 MAX_FRAMEWORK_MEMBERS = 10_000
 MAX_FRAMEWORK_MEMBER_SIZE = 512 * 1024 * 1024
 MAX_FRAMEWORK_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
+
+
+def _plainly_deployed(destination: str, staged: str) -> bool:
+    """True if ``destination`` is a symlink to, or a hard link of, ``staged``.
+
+    A fast check for the mod list: False only means "not obvious", the
+    caller then runs the full check.
+    """
+    try:
+        st = os.lstat(destination)
+        if stat.S_ISLNK(st.st_mode):
+            return os.readlink(destination) == staged
+        if stat.S_ISREG(st.st_mode):
+            src = os.stat(staged)
+            return st.st_ino == src.st_ino and st.st_dev == src.st_dev
+    except OSError:
+        pass
+    return False
 
 
 class _ClaimsIndex:
@@ -783,14 +800,25 @@ class RED4Engine(BaseEngine):
         return ArchiveVariantsError(variants, sorted(collisions))
 
     def _is_mod_active(self, game_slug: str, mod_name: str) -> bool:
-        files = staged_files(game_slug, mod_name)
+        files, has_links = scan_staged(game_slug, mod_name)
         if not files:
             return False
         staging_dir = get_mod_staging_dir(game_slug, mod_name).resolve(strict=False)
-        return all(
-            self._is_own_deployment(game_slug, mod_name, relative, staging_dir)
-            for relative in files
-        )
+        if has_links:
+            return all(
+                self._is_own_deployment(game_slug, mod_name, relative, staging_dir)
+                for relative in files
+            )
+        # Without symlinks in the staged tree, staging_dir / relative is the
+        # resolved staged file: one lstat (and a readlink or stat) per file
+        # decides the usual case; anything else takes the full check.
+        game, stage = str(self.game_root), str(staging_dir)
+        for relative in files:
+            rel = str(relative)
+            if not _plainly_deployed(os.path.join(game, rel), os.path.join(stage, rel)) and \
+                    not self._is_own_deployment(game_slug, mod_name, relative, staging_dir):
+                return False
+        return True
 
     def install(
         self,
