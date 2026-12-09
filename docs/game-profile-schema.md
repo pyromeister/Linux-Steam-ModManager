@@ -34,6 +34,7 @@ Drop a file in the user directory to add a new game or override a bundled profil
 | `bepinex` | object | Optional BepInEx install metadata |
 | `red4ext` | object | RED4ext release metadata for `red4` profiles |
 | `redmod` | object | REDmod executable metadata for `red4` profiles |
+| `harmony` | object | HarmonyRimWorld metadata for the `rimworld` profile |
 
 ## Engines
 
@@ -143,6 +144,26 @@ mod contains REDmod metadata.
 |-------|-------------|
 | `red4ext.github_repo` | GitHub repository used to locate RED4ext releases |
 | `redmod.executable` | REDmod executable path relative to the game root |
+
+## RimWorld options
+
+Optional for the `rimworld` engine. The Engine tab uses it to show whether
+HarmonyRimWorld is installed (in `Mods/` or the Steam Workshop folder) and
+whether a newer release exists. Missing fields fall back to the values below.
+
+```json
+"harmony": {
+  "github_repo": "pardeike/HarmonyRimWorld",
+  "package_id": "brrainz.harmony",
+  "mods_subdir": "HarmonyMod"
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `harmony.github_repo` | GitHub repository checked once per run for the latest release |
+| `harmony.package_id` | `packageId` from the mod's `About/About.xml` |
+| `harmony.mods_subdir` | Folder name below `Mods/` that is checked first |
 
 ## Examples
 

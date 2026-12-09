@@ -37,55 +37,61 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 
 ## Features
 
+**Built around your games**
+- Games sidebar with each game's Steam artwork, read from your local Steam library (downloaded once and cached only if Steam has none); game header with **Launch** button, profile picker and framework status
+- Mod list grouped into Frameworks, Mods and *Found in game folder*, with on/off switches, search, filter chips (All, On, Off, Updates, Old, Problems) and sorting by name or age
+- Release date of each mod and an “Old” badge for mods older than two years: the first suspects when a game patch breaks things
+- Conflict hints: a mod that shares files with another one says which (“Overwrites 2 files of ArchiveXL”); the “Problems” filter lists them all
+- Downloads button in the header (running download, queue, last installs) and an Activity tab with details for failed operations
+- Selection mode for several mods at once, **Enable All** / **Disable All**
+- Dark by default, Light or Follow System in *Settings › Appearance*; the accent colour can follow the selected game's artwork
+
 **Installation**
 - Install from `.zip`, `.7z`, and `.rar` archives with automatic structure detection
-- **NXM links** — click “Mod Manager Download” on Nexus Mods and let LSMM handle the download/install flow
-- FOMOD installer support for complex multi-choice mods (also for NXM downloads)
+- **NXM links**: click “Mod Manager Download” on Nexus Mods and LSMM downloads and installs the file; several clicks go into one queue
+- FOMOD installer support for multi-choice mods (also for NXM downloads)
 - Archives that ship alternative versions in separate folders ask which one to install; the choice is kept for updates
-- Conflict detection before install; backup + restore on uninstall
+- Conflict check before install; backup + restore of overwritten files on uninstall
 - Archive cache for installed mods
 
 **Mod management**
 - Enable/disable mods without uninstalling
-- Drag-and-drop load order reordering where the engine supports it
-- LOOT-assisted sorting for supported Bethesda games when LOOT is installed
-- Search and alphabetic sort in the mod list
-- Named mod profiles/loadouts per game
+- Drag-and-drop load order for Bethesda games and RimWorld
+- LOOT sorting for Bethesda games; an **Install LOOT** button sets it up via Flatpak when it is missing
+- Named mod profiles (loadouts) per game
 - Path overrides for game root, data directory, Proton prefix, and script-extender paths
 
-**Game-specific support**
-- Bethesda plugin management and script-extender helpers for SFSE, SKSE, F4SE, and NVSE
-- Cyberpunk 2077 support for ArchiveXL, redscript, Cyber Engine Tweaks, RED4ext, and REDmod
-- BepInEx framework setup for supported Unity games; under Proton LSMM sets the `winhttp` DLL override in the Steam launch options itself (your other options are kept)
-- SMAPI setup for Stardew Valley and native load-order management for RimWorld
-
-**Nexus Mods integration**
+**Nexus Mods: updates and modpacks**
 - Requires a free [Nexus API key](https://www.nexusmods.com/users/myaccount?tab=api)
-- NXM download handling with expiry/error feedback
-- Collection import and collection update checks
-- Mod update checks and “update all” flow
-- Release date of each mod (Nexus upload date, else install date), sort by oldest/newest and an “Old” filter for mods older than two years: the first suspects when a game patch breaks things. The date comes with the update check, no extra Nexus request
-- Conflict hints in the mod list: a mod that shares files with another one says which (“Overwrites 2 files of ArchiveXL”), and a “Problems” filter lists them all
-- Downloads button in the header: running download, queue (with Clear Queue) and the last installs, from any tab
-- Optional game colour: the accent follows the selected game's Steam artwork (Settings › Appearance › Game colour as accent)
-- Version and file size metadata in the mod list when available
+- **Check for Updates** follows Nexus' update chain; **Update All** updates only the mods you tick
+- **Modpacks** (Nexus collections): import a collection link as a profile, then install the missing mods. Premium accounts get **Install All**; free accounts get a step-by-step guide that opens each file page and picks up browser downloads from `~/Downloads`
+- Version, file size and release date in the mod list, taken from the update check (no extra Nexus requests)
 
-**Linux / Steam Deck support**
-- Native Steam, Flatpak Steam, and Snap Steam root detection
-- Multi-library support including SD card libraries under `/run/media`
+**Game-specific support**
+- Bethesda: `Plugins.txt` management and script-extender setup for SFSE, SKSE, F4SE and NVSE
+- Cyberpunk 2077: RED4ext setup, routing for ArchiveXL, redscript, Cyber Engine Tweaks and REDmod mods, deployed as hard links that Proton handles reliably
+- BepInEx: framework download and setup for Unity games; under Proton LSMM adds the `winhttp` DLL override to the Steam launch options itself (your other options are kept)
+- Stardew Valley: SMAPI setup
+- RimWorld: native `ModsConfig.xml` load order and a HarmonyRimWorld status row with version check
+
+**Linux / Steam Deck**
+- Native, Flatpak and Snap Steam detection, multi-library support including SD cards under `/run/media`
 - First-run Steam path picker when auto-detection is ambiguous
-- Linux case-sensitivity normalization for common Windows-packed mod folders
-- Script extender detection/setup helpers for supported Bethesda games
-- Self-update checks against GitHub releases, with snooze/disable options
-- Rotating log file at `~/.local/state/linux-mod-manager/lsmm.log`
+- Case-sensitivity normalization for mod folders packed on Windows
+- Self-update for git checkouts, release checks otherwise, with snooze/disable options
+- Log level setting and **Export logs** (a zip for bug reports, secrets removed) in *Settings › Diagnostics*
 
 ---
 
 ## Installation
 
-**Option A — Flatpak** *(local build supported; Flathub release not published yet)*
+**Option A — Flatpak** *(Flathub release not published yet)*
 
-See [`flatpak/README.md`](flatpak/README.md) for local Flatpak build/run instructions and NXM handler notes.
+Build it locally as described in [`flatpak/README.md`](flatpak/README.md), or
+take the `lsmm-x86_64.flatpak` bundle from the artifacts of a recent
+[CI run on `main`](https://github.com/pyromeister/Linux-Steam-ModManager/actions/workflows/ci.yml?query=branch%3Amain)
+and install it with `flatpak install --user lsmm.flatpak`. The Flatpak
+registers the `nxm://` handler itself.
 
 **Option B — from source**
 
@@ -160,6 +166,27 @@ Optional tools, used when present:
 
 ---
 
+## Getting started
+
+1. **Start LSMM** (`lsmm-gui`, the Flatpak, or `python3 modlauncher-gui.py`).
+   It finds your Steam libraries and lists every supported game you own.
+   If it finds more than one Steam installation, it asks which one to use.
+2. **Pick a game** in the sidebar and open the **Engine** tab. Set up the
+   framework the game needs (script extender, BepInEx, SMAPI or RED4ext) with
+   one click.
+3. **Add a Nexus API key** in *Settings › Nexus Mods* to use NXM downloads,
+   update checks and modpacks.
+4. **Register the NXM handler** so “Mod Manager Download” on Nexus opens LSMM.
+   The Flatpak does this itself; for a source install run
+   `./install-nxm-handler.sh` once and restart your browser.
+5. **Add mods** with *Add Mod › From File…* (several archives at once) or
+   straight from Nexus.
+
+The [User Guide](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/User-Guide)
+in the wiki walks through every tab.
+
+---
+
 ## Usage
 
 Open the GUI:
@@ -189,15 +216,15 @@ Full command reference: [CLI Reference](https://github.com/pyromeister/Linux-Ste
 
 Bundled profiles are generated from `lsmm/games/*.json`.
 
-| Engine | Bundled games |
-|--------|---------------|
-| Bethesda | Starfield, Skyrim Special Edition, Fallout 4, Fallout: New Vegas |
-| BepInEx | The Planet Crafter, Craftopia |
-| RED4 | Cyberpunk 2077 |
-| ModFolder / SMAPI | Stardew Valley, 7 Days to Die, inZOI |
-| RimWorld | RimWorld |
+| Engine | Bundled games | Framework LSMM sets up |
+|--------|---------------|------------------------|
+| Bethesda | Starfield, Skyrim Special Edition, Fallout 4, Fallout: New Vegas | SFSE, SKSE, F4SE, NVSE |
+| BepInEx | The Planet Crafter, Craftopia | BepInEx (+ `winhttp` override under Proton) |
+| RED4 | Cyberpunk 2077 | RED4ext (+ DLL overrides under Proton) |
+| ModFolder | Stardew Valley, 7 Days to Die, inZOI | SMAPI (Stardew Valley) |
+| RimWorld | RimWorld | HarmonyRimWorld status check |
 
-[Full list with profile slugs, App IDs, and testing status →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games)
+[Full list with profile slugs, App IDs, frameworks and testing status →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games)
 
 Want a game added? [Open a Game Request](https://github.com/pyromeister/Linux-Steam-ModManager/issues/new?template=game_request.yml)
 
@@ -212,6 +239,16 @@ Add or override a game without modifying the installation by dropping a JSON pro
 ```
 
 [Game Profile Schema →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Game-Profile-Schema)
+
+---
+
+## Documentation
+
+The [wiki](https://github.com/pyromeister/Linux-Steam-ModManager/wiki) has the details:
+
+- [User Guide](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/User-Guide) · [Nexus Mods and Modpacks](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Nexus-Mods-and-Modpacks) · [Troubleshooting](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Troubleshooting)
+- Game notes: [Cyberpunk 2077](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Cyberpunk-2077) · [BepInEx Games](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/BepInEx-Games) · [Bethesda Engine Internals](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Bethesda-Engine-Internals)
+- Reference: [CLI Reference](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/CLI-Reference) · [Managed Directories](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Managed-Directories) · [Game Profile Schema](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Game-Profile-Schema)
 
 ---
 

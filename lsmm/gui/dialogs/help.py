@@ -65,6 +65,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
     links_box.set_margin_bottom(28)
     for label, url in [
         ("GitHub", "https://github.com/pyromeister/Linux-Steam-ModManager"),
+        ("Wiki", "https://github.com/pyromeister/Linux-Steam-ModManager/wiki"),
         ("Issues", "https://github.com/pyromeister/Linux-Steam-ModManager/issues"),
     ]:
         btn = Gtk.Button(label=label)
@@ -87,22 +88,24 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
     how_box.set_margin_bottom(8)
 
     for title, subtitle in [
-        ("Mods tab", "Shows all tracked mods. Toggle the checkbox to enable or disable a mod."),
+        ("Mods tab",
+         "All mods of the game, grouped into frameworks and mods. Use the switch to "
+         "enable or disable a mod; the chips filter by state, age or conflicts."),
         ("Load Order tab",
-         "Lists active plugins in load order. Drag rows to reorder. "
-         "Click Save Order — unsaved changes are lost on close."),
+         "Bethesda games and RimWorld: drag rows to reorder, then click Save Order. "
+         "Sort with LOOT sorts Bethesda plugins automatically."),
         ("Profiles tab",
-         "Save the current mod selection as a named profile. Load a profile to restore "
-         "a previous mod set and load order."),
+         "Save the current mod selection as a named profile, load it later, or import "
+         "a Nexus collection as a modpack and install its missing mods."),
         ("Engine tab",
-         "Download and configure the Script Extender (SFSE/SKSE/F4SE) or BepInEx. "
-         "After setup, copy the shown launch option into Steam → game Properties → Launch Options."),
+         "Install the framework the game needs (script extender, BepInEx, SMAPI, "
+         "RED4ext). LSMM shows or sets the Steam launch options it needs."),
         ("Add Mod",
-         "Select one or more .zip / .7z / .rar archives. "
-         "Files are extracted and placed in the game's Data/ folder automatically."),
+         "Select one or more .zip / .7z / .rar archives. LSMM detects the "
+         "structure and puts the files where the game expects them."),
         ("Add Mod › From Nexus Link…",
          "Paste an nxm:// link from the Nexus Mods website. "
-         "Requires a free API key (nexusmods.com → Account → API Keys)."),
+         "Requires a free API key (Settings › Nexus Mods)."),
         ("Custom game profiles",
          "Drop a &lt;game&gt;.json file into ~/.config/linux-mod-manager/games/ "
          "to add a game or override a bundled profile."),
@@ -129,6 +132,7 @@ def _populate_help_page(page, win):
 
     for label, url in [
         ("GitHub Repository", "https://github.com/pyromeister/Linux-Steam-ModManager"),
+        ("Wiki and User Guide", "https://github.com/pyromeister/Linux-Steam-ModManager/wiki"),
         ("Report an Issue", "https://github.com/pyromeister/Linux-Steam-ModManager/issues"),
     ]:
         row = Adw.ActionRow()
