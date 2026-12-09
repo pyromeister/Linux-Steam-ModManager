@@ -152,7 +152,9 @@ class BethesdaEngine(BaseEngine):
                         raise ConflictError(conflicts)
                 archive_cache = cache_archive(archive_path, game_slug)
                 logger.info("Installing files...")
-                installed, backups = detect_and_install(tmp, self.paths.data_dir, game_slug, name)
+                installed, backups = detect_and_install(
+                    tmp, self.paths.data_dir, game_slug, name, bethesda_rules=True,
+                )
                 staging_used = False
 
             plugins_added = []

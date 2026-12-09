@@ -236,7 +236,7 @@ class BepInExEngine(BaseEngine):
                 self.plugins_dir.mkdir(parents=True, exist_ok=True)
 
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest_root, game_slug, name, bethesda_rules=False)
+                installed, backups = install_files(src_root, dest_root, game_slug, name)
                 record_install(name, archive_path, installed, game_slug=game_slug,
                                archive_cache=archive_cache, backups=backups,
                                nexus_meta=nexus_meta)
@@ -272,7 +272,7 @@ class BepInExEngine(BaseEngine):
                 else:
                     logger.info("Installing files...")
                     installed, backups = install_files(
-                        src_root, self.plugins_dir, game_slug, name, bethesda_rules=False
+                        src_root, self.plugins_dir, game_slug, name
                     )
                     record_install(name, archive_path, installed, game_slug=game_slug,
                                    archive_cache=archive_cache, backups=backups,

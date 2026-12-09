@@ -335,10 +335,25 @@ class TestInstallFiles:
         (src / "textures" / "skin.dds").write_text("tex")
 
         dest = tmp_path / "dest"
-        install_files(src, dest)
+        install_files(src, dest, bethesda_rules=True)
 
         # "textures" → "Textures" via normalize_dir_name
         assert (dest / "Textures" / "skin.dds").exists()
+
+    def test_default_keeps_layout_for_non_bethesda_games(self, tmp_path):
+        # Bethesda conventions are opt-in: by default casing and images stay
+        # as shipped (BepInEx/plugins, Stardew Content Patcher PNGs).
+        src = tmp_path / "src"
+        (src / "textures").mkdir(parents=True)
+        (src / "textures" / "skin.png").write_text("png")
+        (src / "readme.txt").write_text("readme")
+
+        dest = tmp_path / "dest"
+        installed, _ = install_files(src, dest)
+
+        assert (dest / "textures" / "skin.png").exists()
+        assert (dest / "readme.txt").exists()
+        assert len(installed) == 2
 
     def test_creates_backup_when_overwriting(self, tmp_path):
         src = tmp_path / "src"
@@ -390,7 +405,7 @@ class TestDetectAndInstall:
 
         data_dir = tmp_path / "GameData"
         data_dir.mkdir()
-        installed, _ = detect_and_install(extracted, data_dir)
+        installed, _ = detect_and_install(extracted, data_dir, bethesda_rules=True)
 
         assert (data_dir / "mod.esp").exists()
         assert not (data_dir / "readme.txt").exists()
