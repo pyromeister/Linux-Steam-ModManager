@@ -5,5 +5,10 @@
   "game_exe": "RimWorldLinux",
   "install_subdir": "RimWorld",
   "nexus_domain": "rimworld",
-  "script_extender": null
+  "script_extender": null,
+  "harmony": {
+    "github_repo": "pardeike/HarmonyRimWorld",
+    "package_id": "brrainz.harmony",
+    "mods_subdir": "HarmonyMod"
+  }
 }

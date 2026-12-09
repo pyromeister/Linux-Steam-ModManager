@@ -23,11 +23,27 @@ def _update_needed(installed: str, latest: str) -> bool:
     return _ver_tuple(latest) > _ver_tuple(installed)
 
 
+def dependency_label(installed: bool, version: str | None, latest: str | None,
+                     checking: bool = False) -> str:
+    """Status text for a library row (#106), e.g. "✓ v2.3.3 — v2.3.6 available"."""
+    if not installed:
+        return "Not installed" + (f" — v{latest} available" if latest else "")
+    current = f"v{version}" if version else "Installed"
+    if checking:
+        return f"✓ {current} — checking…"
+    if latest and version and _update_needed(version, latest):
+        return f"✓ {current} — v{latest} available"
+    if latest and version:
+        return f"✓ {current} — up to date"
+    return f"✓ {current}"
+
+
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
+from lsmm.core.desktop import quiet_link_button
 from lsmm.core.script_extender import fetch_github_latest_tag
 from lsmm.core.config import get_path_overrides, save_path_overrides
 from lsmm.core.utils import load_engine as _load_engine
@@ -151,6 +167,14 @@ def build_mod_engine_tab(win) -> Gtk.Widget:
     verify_btn.connect("clicked", lambda btn: on_verify_paths_btn(win, btn))
     btn_row.append(verify_btn)
     win._mod_engine_content.append(btn_row)
+
+    # ── Libraries mods depend on (RimWorld: Harmony, #106) ───────────────
+    win._deps_group = Adw.PreferencesGroup()
+    win._deps_group.set_title("Libraries")
+    win._deps_group.set_description("Mods often need these. Install them like any other mod.")
+    win._deps_group.set_visible(False)
+    win._dep_rows = []
+    win._mod_engine_content.append(win._deps_group)
 
     # ── Installation Paths section ────────────────────────────────────────
     win._paths_group = Adw.PreferencesGroup()
@@ -363,6 +387,8 @@ def refresh_mod_engine_tab(win):
         set_se_row(win._se_plugins_dir_row, win._se_plugins_val, "", False)
         set_se_row(win._se_launch_row, win._se_launch_val, "", False)
 
+    refresh_dependencies(win)
+
     # ── Installation paths rows ───────────────────────────────────────────
     if paths:
         data_dir = getattr(paths, "data_dir", None)
@@ -407,6 +433,55 @@ def refresh_mod_engine_tab(win):
         win._paths_group.set_visible(True)
     else:
         win._paths_group.set_visible(False)
+
+
+def refresh_dependencies(win) -> None:
+    """Rebuild the read-only library rows; newest versions are looked up in a thread."""
+    group = getattr(win, "_deps_group", None)
+    if group is None:
+        return
+    for row in win._dep_rows:
+        group.remove(row)
+    win._dep_rows = []
+    deps = getattr(win.engine, "dependency_status", lambda: [])() if win.engine else []
+    group.set_visible(bool(deps))
+    slug = win._game_slug
+    for dep in deps:
+        row = Adw.ActionRow()
+        row.set_title(dep["name"])
+        if dep.get("path"):
+            row.set_subtitle(abbrev_path(dep["path"]))
+        label = Gtk.Label()
+        label.set_valign(Gtk.Align.CENTER)
+        row.add_suffix(label)
+        link = Gtk.LinkButton.new_with_label(dep["url"], "Download" if not dep["installed"] else "Releases")
+        link.set_valign(Gtk.Align.CENTER)
+        quiet_link_button(link)
+        link.set_visible(not dep["installed"])
+        row.add_suffix(link)
+        group.add(row)
+        win._dep_rows.append(row)
+        if dep["installed"]:
+            set_version_label(label, dependency_label(True, dep.get("version"), None, checking=True))
+        else:
+            label.set_text(dependency_label(False, None, None))
+            label.add_css_class("dim-label")
+
+        def check(dep=dep, label=label, link=link):
+            latest = dep["latest"]()
+
+            def show():
+                if win._game_slug != slug:
+                    return False
+                text = dependency_label(dep["installed"], dep.get("version"), latest)
+                if dep["installed"]:
+                    set_version_label(label, text)
+                    link.set_visible("available" in text)
+                else:
+                    label.set_text(text)
+                return False
+            GLib.idle_add(show)
+        threading.Thread(target=check, daemon=True).start()
 
 
 def on_ensure_ini(win, _btn):

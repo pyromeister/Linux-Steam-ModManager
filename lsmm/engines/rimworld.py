@@ -7,12 +7,14 @@ Capabilities: install/uninstall, activation toggle, load order.
 
 import logging
 import shutil
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from lsmm.core import safexml as SafeET
 
 
+from lsmm.core.script_extender import fetch_github_latest_tag
 from lsmm.engines.base import BaseEngine
 from lsmm.core.config import find_library_for_app
 from lsmm.core.installer import (
@@ -83,6 +85,66 @@ def _read_about(mod_dir: Path) -> dict:
         return {"packageId": mod_dir.name.lower(), "name": mod_dir.name}
 
 
+# ── HarmonyRimWorld (#106) ───────────────────────────────────────────────────
+# Harmony is a regular mod many others depend on, published only on GitHub
+# (and the Workshop). LSMM shows whether it is there and if a newer release
+# exists; it does not install it.
+
+HARMONY_DEFAULTS = {
+    "github_repo": "pardeike/HarmonyRimWorld",
+    "package_id": "brrainz.harmony",
+    "mods_subdir": "HarmonyMod",
+}
+WORKSHOP_APP_ID = "294100"
+
+# The newest release is asked from GitHub at most once per LSMM run, per repo,
+# however often the Engine tab refreshes (loop protection).
+_latest_lock = threading.Lock()
+_latest_cache: dict[str, str | None] = {}
+
+
+def reset_harmony_latest_cache() -> None:
+    """Forget the cached GitHub answer (tests)."""
+    with _latest_lock:
+        _latest_cache.clear()
+
+
+def harmony_latest_version(repo: str = HARMONY_DEFAULTS["github_repo"]) -> str | None:
+    """Newest HarmonyRimWorld release (without a leading "v"), or None.
+
+    One request per run: later calls, also after a failure, return the
+    first answer without touching the network.
+    """
+    with _latest_lock:
+        if repo in _latest_cache:
+            return _latest_cache[repo]
+        _latest_cache[repo] = None  # claimed: concurrent callers do not fetch too
+    latest = fetch_github_latest_tag(repo)
+    with _latest_lock:
+        _latest_cache[repo] = latest
+    return latest
+
+
+def _about_version(about: Path) -> str | None:
+    """``<modVersion>`` (or ``<version>``) from an About.xml."""
+    try:
+        root = SafeET.parse(about).getroot()
+    except (OSError, *SafeET.XML_ERRORS):
+        return None
+    for tag in ("modVersion", "version"):
+        text = (root.findtext(tag) or "").strip()
+        if text:
+            return text.lstrip("vV")
+    return None
+
+
+def _about_package_id(about: Path) -> str:
+    try:
+        return (SafeET.parse(about).getroot().findtext("packageId") or "").strip().lower()
+    except (OSError, *SafeET.XML_ERRORS):
+        return ""
+
+
 class RimWorldEngine(BaseEngine):
     has_load_order = True
     has_script_extender = False
@@ -99,6 +161,49 @@ class RimWorldEngine(BaseEngine):
 
     def _game_slug(self) -> str:
         return self.profile.get("slug", "rimworld")
+
+    # ── Harmony status (#106) ─────────────────────────────────────────────────
+
+    @property
+    def harmony_config(self) -> dict:
+        return {**HARMONY_DEFAULTS, **(self.profile.get("harmony") or {})}
+
+    def _harmony_candidates(self):
+        """Mod folders that may hold Harmony: the usual one first, then all others."""
+        cfg = self.harmony_config
+        preferred = self.mods_dir / cfg["mods_subdir"]
+        yield preferred
+        workshop = self.game_root.parent.parent / "workshop/content" / WORKSHOP_APP_ID
+        for root in (self.mods_dir, workshop):
+            try:
+                children = sorted(p for p in root.iterdir() if p.is_dir())
+            except OSError:
+                continue
+            for child in children:
+                if child != preferred:
+                    yield child
+
+    def find_harmony(self) -> tuple[Path, str | None] | None:
+        """``(mod folder, version)`` of an installed Harmony, or None."""
+        package_id = self.harmony_config["package_id"].lower()
+        for folder in self._harmony_candidates():
+            about = folder / "About" / "About.xml"
+            if about.is_file() and _about_package_id(about) == package_id:
+                return folder, _about_version(about)
+        return None
+
+    def dependency_status(self) -> list[dict]:
+        cfg = self.harmony_config
+        found = self.find_harmony()
+        repo = cfg["github_repo"]
+        return [{
+            "name": "Harmony",
+            "installed": found is not None,
+            "version": found[1] if found else None,
+            "path": found[0] if found else None,
+            "url": f"https://github.com/{repo}/releases/latest",
+            "latest": lambda repo=repo: harmony_latest_version(repo),
+        }]
 
     # ── Install ───────────────────────────────────────────────────────────────
 
