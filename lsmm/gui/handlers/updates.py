@@ -1,3 +1,4 @@
+import logging
 import threading
 
 import gi
@@ -7,6 +8,8 @@ from gi.repository import GLib
 
 from lsmm.core.activity import ACTIVITY, OK
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
+
+log = logging.getLogger(__name__)
 
 
 def _idle_once(fn, *args) -> None:
@@ -39,6 +42,18 @@ def nexus_entries(manifest: dict, game_slug: str) -> list[tuple[str, dict]]:
     return out
 
 
+def save_uploaded_dates(window, slug: str, stamps: dict) -> None:
+    """Keep the upload dates an update check learnt; runs on the main loop."""
+    from lsmm.core.installer import set_uploaded_timestamps
+    try:
+        changed = set_uploaded_timestamps(slug, stamps)
+    except Exception:
+        log.debug("Could not save upload dates", exc_info=True)
+        return
+    if changed and slug == getattr(window, "_game_slug", None) and hasattr(window, "_refresh_mods"):
+        window._refresh_mods()
+
+
 def check_status(index: int, total: int, mod_name: str) -> str:
     return f"Checking for updates {index}/{total}: {mod_name}…"
 
@@ -66,6 +81,7 @@ def do_check_updates(window, api_key: str):
         global _check_running
         updates: list = []
         errors: list = []
+        stamps: dict = {}
         try:
             GLib.idle_add(window.status_label.set_text, "Checking for updates...")
             entries = nexus_entries(load_manifest(window._game_slug), window._game_slug)
@@ -75,8 +91,14 @@ def do_check_updates(window, api_key: str):
                 GLib.idle_add(window.status_label.set_text, check_status(index, total, mod_name))
                 GLib.idle_add(window._progress_set, (index - 1) / total)
                 try:
+                    # The installed file's upload date comes with the same
+                    # answer: no extra request for the date column.
+                    installed: dict = {}
                     latest = check_update(nx["game_domain"], nx["mod_id"], nx["file_id"], api_key,
-                                          current_version=nx.get("version") or "")
+                                          current_version=nx.get("version") or "",
+                                          installed_info=installed)
+                    if installed.get("uploaded_timestamp"):
+                        stamps[mod_name] = installed["uploaded_timestamp"]
                     if latest:
                         updates.append((
                             mod_name,
@@ -86,6 +108,7 @@ def do_check_updates(window, api_key: str):
                             nx["mod_id"],
                             latest.get("file_id"),
                             nx.get("version") or "",
+                            latest.get("uploaded_timestamp"),
                         ))
                 except Exception as e:
                     errors.append(f"{mod_name}: {e}")
@@ -96,6 +119,8 @@ def do_check_updates(window, api_key: str):
                 _check_running = False
             GLib.idle_add(window._progress_done)
             GLib.idle_add(window.status_label.set_text, "Ready")
+        if slug and stamps:
+            _idle_once(save_uploaded_dates, window, slug, dict(stamps))
         if slug and hasattr(window, "set_known_updates"):
             _idle_once(window.set_known_updates, slug, list(updates))
         _idle_once(show_update_results, window, updates, errors)
@@ -155,6 +180,9 @@ def update_all_async(window, updates: list):
                 nexus_meta = dict(nxm)
                 if new_ver and new_ver != str(new_file_id):
                     nexus_meta["version"] = new_ver
+                uploaded = row[7] if len(row) > 7 else None
+                if uploaded:
+                    nexus_meta["uploaded_timestamp"] = uploaded
                 replace_mod(window, window.engine, mod_name, dest, nexus_meta)
                 ACTIVITY.add("Update", mod_name, OK, f"Updated to {new_ver}",
                              game=window._game_slug)

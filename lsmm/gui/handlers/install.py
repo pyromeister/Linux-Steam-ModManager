@@ -222,6 +222,8 @@ def _enrich_from_md5(window, path: Path, mod_name: str) -> None:
         "version": result.get("version"),
         "url": result.get("url"),
     }
+    if result.get("uploaded_timestamp"):
+        entry["nexus"]["uploaded_timestamp"] = result["uploaded_timestamp"]
     save_manifest(manifest, engine.game_slug)
     _glib().idle_add(window._refresh_mods)
 

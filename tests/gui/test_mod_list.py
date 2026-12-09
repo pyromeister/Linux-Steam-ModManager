@@ -210,3 +210,45 @@ def test_uninstall_selected_runs_each_once(monkeypatch):
     fn(*args)
     msg = win._toast.call_args[0][0]
     assert msg.startswith("Uninstalled 1 Mod, failed: B (busy)")
+
+
+# ── Release / install dates ─────────────────────────────────────────────────
+
+def test_subtitle_shows_release_or_install_date():
+    from lsmm.core.mod_age import format_date
+    ts = 1_600_000_000
+    mod = {"name": "A", "nexus": {"version": "1.0", "uploaded_timestamp": ts}}
+    assert mod_row.mod_subtitle(mod) == f"v1.0, released {format_date(ts)}"
+    assert mod_row.mod_subtitle({"name": "B", "installed_at": ts}) == f"installed {format_date(ts)}"
+    assert mod_row.mod_subtitle({"name": "FW", "kind": "framework", "installed_at": ts}) == \
+        f"Framework, installed {format_date(ts)}"
+
+
+def test_old_badge_and_old_filter():
+    import time
+    from lsmm.gui.window import ModManagerWindow
+    old_ts = int(time.time()) - 3 * 365 * 86400
+    old = ModRow({"name": "Old", "active": True, "nexus": {"uploaded_timestamp": old_ts}}, lambda n, a: None)
+    new = ModRow({"name": "New", "active": True, "installed_at": int(time.time())}, lambda n, a: None)
+    gone = ModRow({"name": "Loose", "active": True, "kind": "unmanaged", "installed_at": old_ts},
+                  lambda n, a: None)
+    assert old.is_old and "Old" in _labels(old)
+    assert not new.is_old and "Old" not in _labels(new)
+    assert not gone.is_old
+    win = MagicMock()
+    win._mods_filter = "old"
+    win.mods_search.get_text.return_value = ""
+    f = ModManagerWindow._mods_filter_func
+    assert f(win, old) and not f(win, new) and not f(win, gone)
+
+
+def test_sort_key_by_name_and_date():
+    from lsmm.gui import window as w
+    win = MagicMock()
+    mods = [{"name": "b", "installed_at": 300}, {"name": "a", "installed_at": 200},
+            {"name": "c", "nexus": {"uploaded_timestamp": 100}}]
+    for mode, expected in ((w.SORT_NAME, ["a", "b", "c"]), (w.SORT_OLDEST, ["c", "a", "b"]),
+                           (w.SORT_NEWEST, ["b", "a", "c"])):
+        win._mods_sort = mode
+        got = sorted(mods, key=lambda m: w.ModManagerWindow._mod_sort_key(win, m))
+        assert [m["name"] for m in got] == expected

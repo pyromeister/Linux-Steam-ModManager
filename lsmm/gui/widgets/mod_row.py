@@ -3,6 +3,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Pango
 
+from lsmm.core import mod_age
 from lsmm.core.desktop import open_uri, quiet_link_button
 
 
@@ -28,10 +29,12 @@ def mod_group(mod: dict) -> str:
 
 
 def mod_subtitle(mod: dict) -> str:
-    """Second line of a mod row: what it is, or version and size."""
+    """Second line of a mod row: what it is, or version, size and date."""
     kind = mod.get("kind")
     if kind == "framework":
-        return "Framework, not tracked by LSMM" if mod.get("untracked") else "Framework"
+        base = "Framework, not tracked by LSMM" if mod.get("untracked") else "Framework"
+        date = "" if mod.get("untracked") else mod_age.date_label(mod)
+        return f"{base}, {date}" if date else base
     if kind == "se_plugin":
         return "Script extender plugin"
     if kind == "unmanaged":
@@ -45,6 +48,9 @@ def mod_subtitle(mod: dict) -> str:
     if size_kb:
         mb = size_kb / 1024
         parts.append(f"{mb:.1f} MB" if mb >= 0.1 else "< 0.1 MB")
+    date = mod_age.date_label(mod)
+    if date:
+        parts.append(date)
     return ", ".join(parts)
 
 
@@ -70,6 +76,8 @@ class ModRow(Gtk.ListBoxRow):
         self.group = mod_group(mod)
         self.is_active = bool(mod["active"])
         self.has_update = bool(update_version)
+        self.date, _kind = mod_age.mod_date(mod)
+        self.is_old = self.group != GROUP_UNMANAGED and mod_age.is_old(mod)
         self.add_css_class("mod-row")
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -108,7 +116,19 @@ class ModRow(Gtk.ListBoxRow):
             sub.set_ellipsize(Pango.EllipsizeMode.END)
             sub.add_css_class("dim-label")
             sub.add_css_class("caption")
+            tip = mod_age.date_tooltip(mod)
+            if tip:
+                sub.set_tooltip_text(tip)
             label_box.append(sub)
+
+        if self.is_old:
+            old = Gtk.Label(label="Old")
+            old.add_css_class("old-badge")
+            old.add_css_class("caption")
+            old.set_valign(Gtk.Align.CENTER)
+            old.set_tooltip_text(mod_age.date_tooltip(mod))
+            box.append(old)
+            self._suffixes.append(old)
 
         if update_version and on_update is not None:
             pill = Gtk.Button(label=f"Update to {str(update_version).lstrip('v')}")
