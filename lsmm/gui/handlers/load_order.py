@@ -95,8 +95,18 @@ def _get_order(win) -> list:
     return order
 
 
+def _plugin_row_key(row):
+    return getattr(row, "plugin_name", None)
+
+
 def _rebuild(win, order: list) -> None:
+    from lsmm.gui import list_keep
     from lsmm.gui.widgets.plugin_row import PluginRow
+    # Keep the scroll position and the moved/selected plugin (toggling a mod,
+    # the up/down buttons and drag and drop all rebuild the list).
+    same_game = getattr(win, "_plugins_list_slug", None) == getattr(win, "_game_slug", None)
+    position = list_keep.snapshot(win.plugins_list, _plugin_row_key) if same_game else None
+    win._plugins_list_slug = getattr(win, "_game_slug", None)
     while child := win.plugins_list.get_first_child():
         win.plugins_list.remove(child)
     for i, name in enumerate(order):
@@ -105,6 +115,8 @@ def _rebuild(win, order: list) -> None:
             on_move=lambda dn, tn: move_plugin(win, dn, tn),
             on_step=lambda n, d: step_plugin(win, n, d),
         ))
+    if position is not None:
+        list_keep.restore(win.plugins_list, position, _plugin_row_key)
 
 
 def refresh_load_order(win):
