@@ -26,6 +26,7 @@ from lsmm.gui.widgets.mod_row import (
 )
 from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.gui.accent import GameAccent
+from lsmm.gui import list_keep
 from lsmm.gui.widgets.downloads_button import DownloadsButton
 from lsmm.gui.widgets.game_hero import GameHero
 from lsmm.gui.handlers.profiles import load_profile
@@ -57,6 +58,12 @@ from lsmm.gui.dialogs.update_snooze import show_update_snooze_dialog
 log = logging.getLogger(__name__)
 
 SORT_NAME, SORT_OLDEST, SORT_NEWEST = "name", "oldest", "newest"
+
+
+def _mod_row_key(row):
+    return getattr(row, "mod_name", None)
+
+
 SORT_OPTIONS = ((SORT_NAME, "Name"), (SORT_OLDEST, "Oldest first"), (SORT_NEWEST, "Newest first"))
 
 
@@ -766,7 +773,22 @@ class ModManagerWindow(Adw.ApplicationWindow):
             then(listed[1] if listed[0] == slug else None)
 
     def _refresh_mods(self, data: tuple | None = None):
-        """Rebuild the mod rows; ``data`` from _read_mod_data skips the read."""
+        """Rebuild the mod rows; ``data`` from _read_mod_data skips the read.
+
+        Stays where the user was (scroll position, row) unless the game changed.
+        """
+        same_game = getattr(self, "_mods_list_slug", None) == self._game_slug
+        position = list_keep.snapshot(self.mods_list, _mod_row_key) if same_game else None
+        self._mods_list_slug = self._game_slug
+        self._fill_mods_list(data)
+        if position is not None:
+            list_keep.restore(self.mods_list, position, _mod_row_key)
+        else:
+            scrolled = self.mods_list.get_ancestor(Gtk.ScrolledWindow)
+            if scrolled is not None:
+                scrolled.get_vadjustment().set_value(0)
+
+    def _fill_mods_list(self, data: tuple | None = None):
         self._mods_generation += 1
         self._listed_mods = (None, None)
         self._clear_mod_rows()
