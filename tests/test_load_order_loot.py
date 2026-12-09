@@ -131,3 +131,70 @@ def test_sort_with_loot_ignored_for_engine_without_loot():
         do_sort_with_loot(win)
     sort.assert_not_called()
     win._toast.assert_not_called()
+
+
+# ── Install LOOT button (#105) ───────────────────────────────────────────────
+
+def test_install_button_only_when_loot_missing():
+    from lsmm.core.loot import LootInstallPlan
+    from lsmm.gui.handlers.load_order import update_loot_buttons
+
+    win = _window()
+    win.engine.has_loot_sort = True
+    win._loot_cmd = None
+    with patch("lsmm.gui.handlers.load_order.loot_install_plan",
+               return_value=LootInstallPlan("flatpak", "flatpak install flathub io.github.loot.loot")):
+        update_loot_buttons(win)
+    win._loot_install_btn.set_visible.assert_called_with(True)
+    win._loot_install_btn.set_label.assert_called_with("Install LOOT")
+    win._loot_btn.set_sensitive.assert_called_with(False)
+
+    win._loot_cmd = ["loot"]
+    update_loot_buttons(win)
+    win._loot_install_btn.set_visible.assert_called_with(False)
+    win._loot_btn.set_sensitive.assert_called_with(True)
+
+
+def test_install_button_hidden_for_engine_without_loot():
+    from lsmm.gui.handlers.load_order import update_loot_buttons
+
+    win = _window()
+    win.engine.has_loot_sort = False
+    win._loot_cmd = None
+    update_loot_buttons(win)
+    win._loot_install_btn.set_visible.assert_called_with(False)
+    win._loot_btn.set_visible.assert_called_with(False)
+
+
+def test_get_loot_link_label_without_flatpak_or_package_manager():
+    from lsmm.core.loot import LootInstallPlan
+    from lsmm.gui.handlers.load_order import update_loot_buttons
+
+    win = _window()
+    win.engine.has_loot_sort = True
+    win._loot_cmd = None
+    with patch("lsmm.gui.handlers.load_order.loot_install_plan", return_value=LootInstallPlan("link")):
+        update_loot_buttons(win)
+    win._loot_install_btn.set_label.assert_called_with("Get LOOT")
+
+
+def test_install_success_enables_sort():
+    from lsmm.gui.handlers.load_order import do_install_loot
+
+    win = _window()
+    win.engine.has_loot_sort = True
+    win._loot_cmd = None
+    done = threading.Event()
+
+    def fake_idle_add(fn, *a):
+        fn(*a)
+        done.set()
+
+    with patch("lsmm.gui.handlers.load_order.install_loot_flatpak", return_value=["loot"]), \
+         patch("lsmm.gui.handlers.load_order._glib") as mock_glib:
+        mock_glib.return_value.idle_add = fake_idle_add
+        do_install_loot(win)
+        done.wait(timeout=2)
+    assert win._loot_cmd == ["loot"]
+    assert "installed" in win._toast.call_args[0][0]
+    win._loot_btn.set_sensitive.assert_called_with(True)

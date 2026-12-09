@@ -2,7 +2,14 @@
 
 import threading
 
-from lsmm.core.loot import detect_loot, sort_with_loot
+from lsmm.core import desktop
+from lsmm.core.loot import (
+    LOOT_WEBSITE,
+    detect_loot,
+    install_loot_flatpak,
+    loot_install_plan,
+    sort_with_loot,
+)
 
 _LOOT_INSTALL_HINT = (
     "LOOT not found — install via package manager or Flatpak (io.github.loot.loot)"
@@ -63,6 +70,14 @@ def build_load_order_panel(win):
     loot_btn.connect("clicked", lambda _: do_sort_with_loot(win))
     btn_box.append(loot_btn)
     win._loot_btn = loot_btn
+    win._loot_cmd = loot_cmd
+
+    install_btn = Gtk.Button()
+    install_btn.set_hexpand(True)
+    install_btn.connect("clicked", lambda _: show_install_loot_dialog(win))
+    btn_box.append(install_btn)
+    win._loot_install_btn = install_btn
+    update_loot_buttons(win)
 
     inner.append(btn_box)
 
@@ -106,6 +121,109 @@ def save_order(win):
 def loot_sort_available(engine) -> bool:
     """True when the engine's load order can be sorted with LOOT (Bethesda only)."""
     return bool(engine and getattr(engine, "has_loot_sort", False))
+
+
+def update_loot_buttons(win) -> None:
+    """Show "Sort with LOOT", plus "Install LOOT" while LOOT is missing (#105)."""
+    available = loot_sort_available(getattr(win, "engine", None))
+    cmd = getattr(win, "_loot_cmd", None)
+    loot_btn = getattr(win, "_loot_btn", None)
+    if loot_btn is not None:
+        loot_btn.set_visible(available)
+        loot_btn.set_sensitive(bool(cmd))
+        loot_btn.set_tooltip_text(
+            "Sort load order with LOOT" if cmd else _LOOT_INSTALL_HINT
+        )
+    install_btn = getattr(win, "_loot_install_btn", None)
+    if install_btn is not None:
+        plan = loot_install_plan() if not cmd else None
+        install_btn.set_visible(available and plan is not None)
+        if plan is not None:
+            install_btn.set_label("Get LOOT" if plan.kind == "link" else "Install LOOT")
+            install_btn.set_tooltip_text(
+                "LOOT sorts the load order. Nothing is installed without asking."
+            )
+
+
+def show_install_loot_dialog(win) -> None:
+    """Ask before anything happens; offer the manual way every time (#105)."""
+    import gi as _gi
+    _gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib
+
+    plan = loot_install_plan()
+    if plan.kind == "link":
+        desktop.open_uri(LOOT_WEBSITE)
+        return
+    command = GLib.markup_escape_text(plan.command)
+    if plan.kind == "flatpak":
+        body = (
+            "LSMM will install LOOT from Flathub with this command:\n\n"
+            f"<tt>{command}</tt>\n\n"
+            "The download is a few hundred MB. Your system may ask for your password."
+        )
+    else:
+        body = (
+            f"LOOT is usually not in the {plan.package_manager} repositories. "
+            "The easiest way is Flatpak; run these commands in a terminal:\n\n"
+            f"<tt>{command}</tt>\n\nThen restart LSMM."
+        )
+    dialog = Adw.MessageDialog(transient_for=win, heading="Install LOOT?", body=body)
+    dialog.set_body_use_markup(True)
+    dialog.add_response("cancel", "Cancel")
+    dialog.add_response("manual", "Install manually")
+    if plan.kind == "flatpak":
+        dialog.add_response("install", "Install")
+        dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("install")
+    else:
+        dialog.add_response("copy", "Copy Commands")
+        dialog.set_default_response("copy")
+    dialog.set_close_response("cancel")
+
+    def on_response(_dialog, response):
+        if response == "install":
+            do_install_loot(win)
+        elif response == "manual":
+            desktop.open_uri(LOOT_WEBSITE)
+        elif response == "copy":
+            try:
+                win.get_display().get_clipboard().set(plan.command)
+                win._toast("Commands copied to clipboard")
+            except Exception:  # noqa: BLE001 - clipboard is a convenience
+                pass
+
+    dialog.connect("response", on_response)
+    dialog.present()
+
+
+def do_install_loot(win) -> None:
+    """Install LOOT via Flatpak in the background, then enable sorting."""
+    install_btn = getattr(win, "_loot_install_btn", None)
+    if install_btn is not None:
+        install_btn.set_sensitive(False)
+        install_btn.set_label("Installing LOOT…")
+
+    def finish(command, error):
+        if install_btn is not None:
+            install_btn.set_sensitive(True)
+        if error is None:
+            win._loot_cmd = command
+            win._toast("LOOT installed — you can sort the load order now")
+        else:
+            win._toast(f"LOOT installation failed: {error}")
+        update_loot_buttons(win)
+        return False
+
+    def run():
+        try:
+            command = install_loot_flatpak()
+        except Exception as error:  # noqa: BLE001 - shown to the user
+            _glib().idle_add(finish, None, error)
+            return
+        _glib().idle_add(finish, command, None)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def do_sort_with_loot(win) -> None:
