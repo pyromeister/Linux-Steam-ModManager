@@ -16,7 +16,7 @@ try:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gio, GLib, Gtk
+    from gi.repository import Adw, GLib, Gtk
 except (ImportError, ValueError) as exc:
     pytest.skip(f"GTK4/libadwaita not available: {exc}", allow_module_level=True)
 
@@ -78,15 +78,6 @@ def parent():
     for top in toplevels():
         top.destroy()
     pump()
-
-
-@pytest.fixture(scope="module")
-def app():
-    from lsmm.gui.app import ModManagerApp
-    application = ModManagerApp()
-    application.set_flags(application.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
-    application.register(None)
-    return application
 
 
 @pytest.fixture()

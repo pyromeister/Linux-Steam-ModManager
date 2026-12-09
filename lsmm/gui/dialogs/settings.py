@@ -9,6 +9,7 @@ from lsmm.core.config import (
     get_steam_root, get_steam_candidates, save_steam_root,
     get_check_updates_on_launch, save_check_updates_on_launch,
     get_download_game_art, save_download_game_art,
+    get_game_accent, save_game_accent,
     APPEARANCES, get_appearance, save_appearance,
 )
 from lsmm.core.version import APP_VERSION_DISPLAY
@@ -31,6 +32,13 @@ def open_settings_dialog(window) -> None:
     _populate_settings_page(page, window, dialog=dialog)
     dialog.add(page)
     dialog.present(window)
+
+
+def _on_game_accent_toggled(row, _pspec, window) -> None:
+    save_game_accent(row.get_active())
+    accent = getattr(window, "accent", None)
+    if accent is not None:
+        accent.set_enabled(row.get_active())
 
 
 def _on_appearance_selected(row, _pspec) -> None:
@@ -58,6 +66,13 @@ def _populate_settings_page(page, window, dialog=None):
     appearance_row.set_selected(APPEARANCES.index(get_appearance()))
     appearance_row.connect("notify::selected", _on_appearance_selected)
     app_group.add(appearance_row)
+
+    accent_row = Adw.SwitchRow()
+    accent_row.set_title("Game colour as accent")
+    accent_row.set_subtitle("Tint buttons and highlights with a colour from the selected game's artwork")
+    accent_row.set_active(get_game_accent())
+    accent_row.connect("notify::active", _on_game_accent_toggled, window)
+    app_group.add(accent_row)
 
     launch_check_row = Adw.SwitchRow()
     launch_check_row.set_title("Check for updates on launch")

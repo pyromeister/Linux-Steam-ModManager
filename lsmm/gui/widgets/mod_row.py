@@ -70,12 +70,14 @@ class ModRow(Gtk.ListBoxRow):
     """
 
     def __init__(self, mod: dict, on_toggle, *, update_version: str | None = None,
-                 on_update=None, on_uninstall=None, on_select=None):
+                 on_update=None, on_uninstall=None, on_select=None,
+                 conflict: str = "", conflict_tip: str = ""):
         super().__init__()
         self.mod_name = mod["name"]
         self.group = mod_group(mod)
         self.is_active = bool(mod["active"])
         self.has_update = bool(update_version)
+        self.has_problem = bool(conflict) and isinstance(conflict, str)
         self.date, _kind = mod_age.mod_date(mod)
         self.is_old = self.group != GROUP_UNMANAGED and mod_age.is_old(mod)
         self.add_css_class("mod-row")
@@ -120,6 +122,23 @@ class ModRow(Gtk.ListBoxRow):
             if tip:
                 sub.set_tooltip_text(tip)
             label_box.append(sub)
+
+        if self.has_problem:
+            # Conflict hint (#154): this mod shares files with another one
+            hint = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            hint.add_css_class("warning")
+            hint.add_css_class("mod-conflict")
+            icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+            icon.set_pixel_size(12)
+            hint.append(icon)
+            self.conflict_label = Gtk.Label(label=conflict)
+            self.conflict_label.set_xalign(0)
+            self.conflict_label.set_ellipsize(Pango.EllipsizeMode.END)
+            self.conflict_label.add_css_class("caption")
+            hint.append(self.conflict_label)
+            if isinstance(conflict_tip, str) and conflict_tip:
+                hint.set_tooltip_text(conflict_tip)
+            label_box.append(hint)
 
         if self.is_old:
             old = Gtk.Label(label="Old")
