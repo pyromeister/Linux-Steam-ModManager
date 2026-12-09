@@ -10,6 +10,9 @@ from pathlib import Path
 class BaseEngine(ABC):
     # --- Capability flags (GUI reads these) ---
     has_load_order: bool = False
+    # LOOT only knows Bethesda games: other engines with a load order
+    # (RimWorld) must not offer "Sort with LOOT".
+    has_loot_sort: bool = False
     has_script_extender: bool = False
     has_activation_toggle: bool = False
     supports_staging: bool = False

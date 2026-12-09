@@ -59,6 +59,7 @@ exec "${{new_args[@]}}"
 
 class BethesdaEngine(BaseEngine):
     has_load_order = True
+    has_loot_sort = True
     has_script_extender = True
     has_activation_toggle = True
     # Script extender DLLs have no on/off switch here (Plugins.txt only
