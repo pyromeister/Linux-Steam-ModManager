@@ -35,3 +35,15 @@ def test_css_sets_named_colours_and_variables_when_supported():
     assert "@define-color accent_bg_color #112233;" in old and ":root" not in old
     new = css_for(colors, custom_properties=True)
     assert "--accent-bg-color: #112233;" in new and "--accent-color: #445566;" in new
+
+
+def test_light_surfaces_are_a_touch_grey_and_keep_text_readable():
+    from lsmm.core.accent import LIGHT_SURFACES
+    black_ish = (0.0, 0.0, 0.0)
+    for name, value in LIGHT_SURFACES.items():
+        rgb = _rgb(value)
+        assert all(0.85 <= c < 0.98 for c in rgb), name  # greyer than white, still light
+        assert contrast(rgb, black_ish) >= 12, name
+    assert LIGHT_BG == _rgb(LIGHT_SURFACES["window_bg_color"])
+    css = css_for(LIGHT_SURFACES, custom_properties=True)
+    assert "--window-bg-color: #ebebed;" in css and "@define-color view_bg_color" in css

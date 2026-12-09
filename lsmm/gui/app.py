@@ -55,12 +55,16 @@ class ModManagerApp(Adw.Application):
         )
         self._window: ModManagerWindow | None = None
         self._pending_nxm_for_activate: str | None = None
+        self._light_surfaces = None
         self.connect("activate", self._on_activate)
         self.connect("command-line", self._on_command_line)
 
     def _on_activate(self, app):
         from lsmm.core.config import get_appearance
         apply_appearance(get_appearance())
+        if self._light_surfaces is None:
+            from lsmm.gui.accent import LightSurfaces
+            self._light_surfaces = LightSurfaces()
         assets_dir = ROOT / "assets"
         css_file = assets_dir / "style.css"
         if not css_file.exists():

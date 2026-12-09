@@ -60,7 +60,30 @@ def dominant_hue(pixels) -> tuple[float, float] | None:
 
 WHITE = (1.0, 1.0, 1.0)
 DARK_BG = (0x22 / 255, 0x22 / 255, 0x26 / 255)   # libadwaita dark window
-LIGHT_BG = (0xfa / 255, 0xfa / 255, 0xfb / 255)  # libadwaita light window
+
+# Light scheme surfaces, a touch darker than libadwaita's near-white
+# defaults (Tony: plain light mode is too white). Only applied in light mode;
+# the dark scheme keeps libadwaita's colours.
+LIGHT_SURFACES = {
+    "window_bg_color": "#ebebed",
+    "dialog_bg_color": "#ebebed",
+    "view_bg_color": "#f4f4f5",
+    "card_bg_color": "#f4f4f5",
+    "popover_bg_color": "#f4f4f5",
+    "thumbnail_bg_color": "#f4f4f5",
+    "headerbar_bg_color": "#e3e3e6",
+    "headerbar_backdrop_color": "#ebebed",
+    "sidebar_bg_color": "#e0e0e3",
+    "sidebar_backdrop_color": "#e6e6e9",
+    "secondary_sidebar_bg_color": "#e6e6e9",
+}
+
+
+def _hex_rgb(value: str) -> tuple[float, float, float]:
+    return tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+LIGHT_BG = _hex_rgb(LIGHT_SURFACES["window_bg_color"])  # tinted light window
 
 
 def _hls(hue: float, light: float, sat: float) -> tuple[float, float, float]:

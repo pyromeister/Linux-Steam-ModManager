@@ -13,7 +13,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gtk
 
-from lsmm.core.accent import accent_colors, css_for, dominant_hue
+from lsmm.core.accent import LIGHT_SURFACES, accent_colors, css_for, dominant_hue
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +84,34 @@ class GameAccent:
                 display, self._provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
             )
             self._installed = True
+
+
+class LightSurfaces:
+    """Slightly grey surfaces in the light scheme; nothing changes in dark."""
+
+    def __init__(self):
+        self._provider = Gtk.CssProvider()
+        _load_css(self._provider, css_for(LIGHT_SURFACES, _has_custom_properties()))
+        self._installed = False
+        Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.apply())
+        self.apply()
+
+    @property
+    def active(self) -> bool:
+        return self._installed
+
+    def apply(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        want = not Adw.StyleManager.get_default().get_dark()
+        if want and not self._installed:
+            Gtk.StyleContext.add_provider_for_display(
+                display, self._provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+        elif not want and self._installed:
+            Gtk.StyleContext.remove_provider_for_display(display, self._provider)
+        self._installed = want
 
 
 def _has_custom_properties() -> bool:
