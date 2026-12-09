@@ -243,3 +243,36 @@ def test_settings_switch_saves_and_applies_the_game_accent(main_window, tmp_path
     _on_game_accent_toggled(row, None, main_window)
     assert config.get_game_accent() is True
     assert main_window.accent.css()
+
+
+def test_light_surfaces_only_in_the_light_scheme(app):
+    from lsmm.gui.accent import LightSurfaces
+    from lsmm.gui.app import apply_appearance
+    try:
+        apply_appearance("light")
+        surfaces = LightSurfaces()
+        assert surfaces.active
+        apply_appearance("dark")
+        pump()
+        assert not surfaces.active
+        apply_appearance("light")
+        pump()
+        assert surfaces.active
+    finally:
+        apply_appearance("dark")
+
+
+def test_help_texts_are_not_dimmed(app):
+    from lsmm.gui.dialogs.help import build_help_panel
+    panel = build_help_panel(MagicMock())
+    stack, dimmed, panels = [panel], [], 0
+    while stack:
+        w = stack.pop()
+        panels += w.has_css_class("help-panel")
+        if isinstance(w, Gtk.Label) and w.has_css_class("help-description"):
+            dimmed.append(w.has_css_class("dim-label"))
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    assert panels == 1 and dimmed == [False]

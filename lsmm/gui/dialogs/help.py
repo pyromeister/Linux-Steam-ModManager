@@ -15,6 +15,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
 
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     outer.set_halign(Gtk.Align.CENTER)
+    outer.add_css_class("help-panel")
     outer.set_margin_top(28)
     outer.set_margin_bottom(24)
     outer.set_margin_start(20)
@@ -55,7 +56,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
     desc_lbl.set_wrap(True)
     desc_lbl.set_max_width_chars(48)
     desc_lbl.set_justify(Gtk.Justification.CENTER)
-    desc_lbl.add_css_class("dim-label")
+    desc_lbl.add_css_class("help-description")
     desc_lbl.set_margin_bottom(20)
     outer.append(desc_lbl)
 

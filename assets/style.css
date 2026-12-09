@@ -78,3 +78,16 @@ button.filter-chip {
     min-height: 28px;
     padding: 0 12px;
 }
+
+/* Help panel: description and row texts readable, not small grey on grey */
+.help-panel label.help-description {
+    font-size: 1.1em;
+    opacity: 0.9;
+}
+.help-panel row label.title {
+    font-weight: 600;
+}
+.help-panel row label.subtitle {
+    font-size: 1em;
+    opacity: 0.85;
+}
