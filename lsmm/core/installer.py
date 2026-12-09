@@ -11,6 +11,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -576,6 +577,7 @@ def record_install(
         "files": [str(f.resolve()) for f in installed_files],
         "game": game_slug,
         "backups": backups or {},
+        "installed_at": int(time.time()),
     }
     if nexus_meta:
         entry["nexus"] = nexus_meta
@@ -585,6 +587,28 @@ def record_install(
     manifest[mod_name] = entry
     save_manifest(manifest, game_slug)
     logger.debug("Recorded install: mod=%s game=%s files=%d", mod_name, game_slug, len(installed_files))
+
+
+def set_uploaded_timestamps(game_slug: str | None, stamps: dict) -> int:
+    """Store Nexus upload times ({mod name: unix time}) learnt by an update check.
+
+    Only mods that are still installed with Nexus metadata are touched; the
+    manifest is written once, and only if something changed. Returns the
+    number of changed entries.
+    """
+    if not stamps:
+        return 0
+    manifest = load_manifest(game_slug)
+    changed = 0
+    for name, ts in stamps.items():
+        nexus = (manifest.get(name) or {}).get("nexus")
+        if not isinstance(nexus, dict) or not ts or nexus.get("uploaded_timestamp") == ts:
+            continue
+        nexus["uploaded_timestamp"] = int(ts)
+        changed += 1
+    if changed:
+        save_manifest(manifest, game_slug)
+    return changed
 
 
 def remove_from_manifest(mod_name: str, game_slug: str | None) -> dict:

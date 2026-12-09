@@ -245,7 +245,7 @@ def _not_newer(candidate: str, installed: str) -> bool:
 
 
 def check_update(game_domain: str, mod_id: int, current_file_id, api_key: str,
-                 current_version: str = "") -> dict | None:
+                 current_version: str = "", installed_info: dict | None = None) -> dict | None:
     """Return the file that replaces the installed one, or None.
 
     Only real updates count. A mod with several MAIN files (variants such as
@@ -261,6 +261,10 @@ def check_update(game_domain: str, mod_id: int, current_file_id, api_key: str,
 
     An unknown installed file ID never reports an update, and neither does a
     candidate whose version is the same as (or older than) ``current_version``.
+
+    If ``installed_info`` is a dict, the installed file's upload time from the
+    same files.json answer is put into it as ``uploaded_timestamp``, so the
+    mod list can show the date without a request of its own.
     """
     current = _as_int(current_file_id)
     if current is None:
@@ -268,6 +272,10 @@ def check_update(game_domain: str, mod_id: int, current_file_id, api_key: str,
     data = get_mod_files_data(game_domain, mod_id, api_key)
     files = [f for f in data["files"] if _as_int(f.get("file_id")) is not None]
     by_id = {_as_int(f["file_id"]): f for f in files}
+    if installed_info is not None:
+        uploaded = _as_int((by_id.get(current) or {}).get("uploaded_timestamp"))
+        if uploaded:
+            installed_info["uploaded_timestamp"] = uploaded
     main_files = [f for f in files if f.get("category_name") in _MAIN_CATEGORIES]
 
     candidate = None
@@ -358,6 +366,7 @@ def search_by_md5(game_domain: str, md5_hash: str, api_key: str) -> dict | None:
             "file_id": fd["file_id"],
             "name": mod["name"],
             "version": fd.get("version"),
+            "uploaded_timestamp": _as_int(fd.get("uploaded_timestamp")),
             "url": f"https://www.nexusmods.com/{game_domain}/mods/{mod_id}",
         }
     except (KeyError, TypeError):

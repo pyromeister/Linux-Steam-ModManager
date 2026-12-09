@@ -341,7 +341,7 @@ def test_check_updates_shows_progress_and_asks_each_mod_once(monkeypatch):
     }
     calls = []
 
-    def check(domain, mod_id, file_id, key, current_version=""):
+    def check(domain, mod_id, file_id, key, current_version="", installed_info=None):
         calls.append(mod_id)
         return {"file_id": file_id + 1, "version": "2"} if mod_id == 2 else None
 
@@ -379,3 +379,44 @@ def test_second_click_while_checking_is_ignored(monkeypatch):
     updates.do_check_updates(win, "key")
     assert len(started) == 2
     started[1]()
+
+
+# ── Release dates come with the update check, never on their own ──────────
+
+def test_check_updates_saves_release_dates_without_extra_requests(monkeypatch):
+    from lsmm.core import nexus
+    manifest = {
+        "A": {"nexus": {"game_domain": "dom", "mod_id": 1, "file_id": 10}},
+        "B": {"nexus": {"game_domain": "dom", "mod_id": 2, "file_id": 20}},
+    }
+    requests = []
+
+    def fake_request(url, **kwargs):
+        requests.append(url)
+        import json
+        mod_id = int(url.split("/mods/")[1].split("/")[0])
+        return json.dumps({"files": [{"file_id": mod_id * 10, "name": "M", "category_name": "MAIN",
+                                      "uploaded_timestamp": 1000 + mod_id}]}).encode()
+
+    monkeypatch.setattr(updates.threading, "Thread", SyncThread)
+    monkeypatch.setattr(updates.GLib, "idle_add", lambda fn, *a: fn(*a))
+    monkeypatch.setattr("lsmm.core.installer.load_manifest", lambda slug: manifest)
+    monkeypatch.setattr(nexus.net, "request", fake_request)
+    monkeypatch.setattr("lsmm.gui.dialogs.update_results.show_update_results", lambda *a: None)
+    saved = []
+    monkeypatch.setattr("lsmm.core.installer.set_uploaded_timestamps",
+                        lambda slug, stamps: saved.append((slug, stamps)) or len(stamps))
+    win = MagicMock()
+    win._game_slug = "skyrimse"
+    updates.do_check_updates(win, "key")
+    assert len(requests) == 2  # one files.json per mod, nothing else
+    assert saved == [("skyrimse", {"A": 1001, "B": 1002})]
+    win._refresh_mods.assert_called()
+
+
+def test_update_install_keeps_release_date(monkeypatch, update_env):
+    win, replaced = update_env
+    row = ("Cool Mod", "1", "2.0", "skyrimspecialedition", 42, 99, "1.0", 1_700_000_000)
+    updates.update_all_async(win, [row])
+    _pump()
+    assert replaced[0][2]["uploaded_timestamp"] == 1_700_000_000

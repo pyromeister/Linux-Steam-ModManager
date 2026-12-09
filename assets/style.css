@@ -67,6 +67,13 @@ button.update-pill {
     color: @accent_color;
     background-color: alpha(@accent_bg_color, 0.15);
 }
+label.old-badge {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+    color: @warning_color;
+    background-color: alpha(@warning_bg_color, 0.18);
+}
 button.filter-chip {
     min-height: 28px;
     padding: 0 12px;

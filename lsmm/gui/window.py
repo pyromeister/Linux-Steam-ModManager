@@ -1,5 +1,6 @@
 """ModManagerWindow — main application window."""
 
+import logging
 import re
 import threading
 from pathlib import Path
@@ -21,7 +22,7 @@ from lsmm.core.utils import (
     find_game_by_nexus_domain as _find_game_by_nexus_domain,
 )
 from lsmm.gui.widgets.mod_row import (
-    GROUP_MODS, GROUP_ORDER, GROUP_TITLES, ModRow, PendingModRow, mod_group,
+    GROUP_MODS, GROUP_ORDER, GROUP_TITLES, GROUP_UNMANAGED, ModRow, PendingModRow, mod_group,
 )
 from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.gui.widgets.game_hero import GameHero
@@ -30,7 +31,7 @@ from lsmm.gui.handlers.selection import (
     confirm_uninstall_selected, disable_selected, mods_label,
 )
 from lsmm.gui.handlers.updates import _idle_once
-from lsmm.core import steam_art
+from lsmm.core import mod_age, steam_art
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
@@ -48,6 +49,12 @@ from lsmm.gui.dialogs.first_run import show_first_run_wizard
 from lsmm.gui.dialogs.help import build_help_panel
 from lsmm.gui.dialogs.settings import build_settings_panel, open_settings_dialog
 from lsmm.gui.dialogs.update_snooze import show_update_snooze_dialog
+
+
+log = logging.getLogger(__name__)
+
+SORT_NAME, SORT_OLDEST, SORT_NEWEST = "name", "oldest", "newest"
+SORT_OPTIONS = ((SORT_NAME, "Name"), (SORT_OLDEST, "Oldest first"), (SORT_NEWEST, "Newest first"))
 
 
 def _list_store_from_filter(f: Gtk.FileFilter) -> Gio.ListStore:
@@ -468,7 +475,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         chips.update_property([Gtk.AccessibleProperty.LABEL], ["Filter"])
         first = None
-        for mode, label in (("all", "All"), ("on", "On"), ("off", "Off"), ("updates", "Updates")):
+        for mode, label in (("all", "All"), ("on", "On"), ("off", "Off"), ("updates", "Updates"),
+                            ("old", "Old")):
             chip = Gtk.ToggleButton(label=label)
             chip.add_css_class("pill")
             chip.add_css_class("filter-chip")
@@ -481,7 +489,19 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._filter_buttons[mode] = chip
             chips.append(chip)
         self._filter_buttons["updates"].set_visible(False)
+        self._filter_buttons["old"].set_visible(False)
+        self._filter_buttons["old"].set_tooltip_text(
+            "Mods whose file is older than two years: first suspects after a game patch")
         tools.append(chips)
+
+        # Sort order (#date): by name, or by release/install date
+        self._mods_sort = SORT_NAME
+        self.sort_dropdown = Gtk.DropDown.new_from_strings([label for _k, label in SORT_OPTIONS])
+        self.sort_dropdown.set_tooltip_text("Sort mods")
+        self.sort_dropdown.update_property([Gtk.AccessibleProperty.LABEL], ["Sort mods"])
+        self.sort_dropdown.set_valign(Gtk.Align.CENTER)
+        self.sort_dropdown.connect("notify::selected", self._on_sort_changed)
+        tools.append(self.sort_dropdown)
 
         self.update_btn = icon_label_button("Check for Updates", "view-refresh-symbolic")
         self.update_btn.add_css_class("flat")
@@ -644,6 +664,11 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._toast(f"Could not load mod list: {e}")
             self.mods_content_stack.set_visible_child_name("empty")
             return
+        try:
+            from lsmm.core.installer import load_manifest
+            mod_age.add_install_dates(mods, load_manifest(self._game_slug))
+        except Exception:
+            log.debug("No install dates for the mod list", exc_info=True)
 
         # Check for pending collection mods even if no installed mods yet
         active_name_check = _prof.get_active(self._game_slug) if self._game_slug else None
@@ -689,19 +714,30 @@ class ModManagerWindow(Adw.ApplicationWindow):
                     self.mods_list.append(PendingModRow(col_mod, game_domain))
 
             # Extra installed mods not in collection
-            for mod in sorted(mods, key=lambda m: m["name"].lower()):
+            for mod in sorted(mods, key=self._mod_sort_key):
                 if mod["name"] not in shown_mod_names:
                     self.mods_list.append(self._make_mod_row(mod))
             self._group_headers = False
         else:
             order = {g: i for i, g in enumerate(GROUP_ORDER)}
-            for mod in sorted(mods, key=lambda m: (order[mod_group(m)], m["name"].lower())):
+            for mod in sorted(mods, key=lambda m: (order[mod_group(m)], self._mod_sort_key(m))):
                 self.mods_list.append(self._make_mod_row(mod))
             self._group_headers = True
 
         self._update_filter_counts(mods)
         self.mods_list.invalidate_headers()
         self._update_active_set_label()
+
+    def _mod_sort_key(self, mod: dict) -> tuple:
+        if self._mods_sort == SORT_NAME:
+            return (mod["name"].lower(),)
+        return mod_age.sort_key(mod, newest_first=self._mods_sort == SORT_NEWEST)
+
+    def _on_sort_changed(self, dropdown, _pspec) -> None:
+        index = dropdown.get_selected()
+        if 0 <= index < len(SORT_OPTIONS):
+            self._mods_sort = SORT_OPTIONS[index][0]
+            self._refresh_mods()
 
     def _make_mod_row(self, mod: dict) -> ModRow:
         updates = self._known_updates.get(self._game_slug or "", {})
@@ -777,6 +813,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 return False
             if mode == "updates" and not row.has_update:
                 return False
+            if mode == "old" and not row.is_old:
+                return False
         query = self.mods_search.get_text().strip().lower()
         if not query:
             return True
@@ -796,7 +834,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._filter_buttons["off"].set_label(f"Off {len(mods) - on}")
         self._filter_buttons["updates"].set_label(f"Updates {n_updates}")
         self._filter_buttons["updates"].set_visible(n_updates > 0)
-        if n_updates == 0 and self._mods_filter == "updates":
+        n_old = sum(1 for m in mods if mod_group(m) != GROUP_UNMANAGED and mod_age.is_old(m))
+        self._filter_buttons["old"].set_label(f"Old {n_old}")
+        self._filter_buttons["old"].set_visible(n_old > 0)
+        if (n_updates == 0 and self._mods_filter == "updates") or (n_old == 0 and self._mods_filter == "old"):
             self._filter_buttons["all"].set_active(True)
 
     def _on_filter_chip_toggled(self, chip, mode: str) -> None:
