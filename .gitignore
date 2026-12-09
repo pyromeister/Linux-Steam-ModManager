@@ -53,5 +53,7 @@ htmlcov/
 docs/*
 !docs/game-profile-schema.md
 !docs/QA.md
+!docs/release-notes-1.0.md
+!docs/screenshots/
 lsmm-roadmap.md
 backup/

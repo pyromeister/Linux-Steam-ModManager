@@ -22,6 +22,17 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 
 **Who it's for:** Steam Deck users and Linux gamers who want a native alternative to running Vortex or MO2 through Wine.
 
+<p align="center">
+  <img src="docs/screenshots/mods.png" width="820" alt="LSMM mod list for Cyberpunk 2077 with release dates and conflict hints"/>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/profiles.png" width="405" alt="Mod profiles"/>
+  <img src="docs/screenshots/problems.png" width="405" alt="Problems filter showing mods that share files"/>
+</p>
+
+<sub>Screenshots use a sample mod list and no game artwork. They are rendered with <code>dev-tools/screenshots.py</code>.</sub>
+
 ---
 
 ## Features

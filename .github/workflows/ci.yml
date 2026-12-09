@@ -96,3 +96,38 @@ jobs:
         run: |
           . .venv/bin/activate
           dbus-run-session -- xvfb-run -a pytest -m gui tests/gui -q
+
+  flatpak:
+    name: Flatpak build
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate metainfo
+        run: |
+          if command -v appstreamcli >/dev/null; then
+            appstreamcli validate --no-net --explain flatpak/io.github.pyromeister.lsmm.metainfo.xml
+          else
+            echo "appstreamcli not in the build image, skipped"
+          fi
+
+      - name: Show SDK Python version
+        run: flatpak run --command=python3 org.gnome.Sdk//51 --version || true
+
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: flatpak/io.github.pyromeister.lsmm.yml
+          bundle: lsmm.flatpak
+          artifact-name: lsmm-x86_64.flatpak
+          cache-key: flatpak-builder-${{ hashFiles('flatpak/io.github.pyromeister.lsmm.yml') }}
+
+      - name: Smoke test the installed bundle
+        run: |
+          flatpak install --user -y --noninteractive --bundle lsmm.flatpak
+          flatpak run --command=python3 io.github.pyromeister.lsmm \
+            -c "import py7zr, defusedxml, lsmm.core.installer; print('imports ok')"
+          flatpak run --command=sh io.github.pyromeister.lsmm -c "command -v unrar && command -v lsmm-gui"

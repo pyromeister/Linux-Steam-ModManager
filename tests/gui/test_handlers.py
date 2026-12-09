@@ -452,6 +452,15 @@ def test_modpack_profile_offers_install_missing(win, profiles_dir, monkeypatch):
     assert opened == [("Pack", "skyrimse")]
 
 
+def test_profile_rows_count_their_own_mods():
+    """Each profile shows how many mods it turns on, not the game's current state."""
+    installed = ["A", "B", "C", "D"]
+    assert profiles.profile_overview({"active_mods": ["A", "B", "C"]}, installed) == (3, 4)
+    assert profiles.profile_overview({"active_mods": ["A", "Gone"]}, installed) == (1, 4)
+    assert profiles.profile_overview({"active_mods": []}, installed) == (0, 4)
+    assert profiles.profile_overview({"active_mods": ["A"]}, None) is None
+
+
 def test_icon_label_button_keeps_label():
     from lsmm.gui.widgets.buttons import button_label, icon_label_button
     btn = icon_label_button("Install", "list-add-symbolic")
