@@ -14,7 +14,6 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-    outer.set_halign(Gtk.Align.CENTER)
     outer.add_css_class("help-panel")
     outer.set_margin_top(28)
     outer.set_margin_bottom(24)
@@ -117,7 +116,11 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
         how_box.append(row)
 
     outer.append(how_box)
-    scroll.set_child(outer)
+    # 720 px keeps the help texts at a readable line length (~90 characters)
+    # instead of following the longest subtitle (visual audit 2026-12-09)
+    clamp = Adw.Clamp(maximum_size=720, tightening_threshold=600)
+    clamp.set_child(outer)
+    scroll.set_child(clamp)
     return scroll
 
 

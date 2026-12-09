@@ -91,3 +91,9 @@ button.filter-chip {
     font-size: 1em;
     opacity: 0.85;
 }
+
+/* Header: thin line between the view switcher and Downloads / Add Mod */
+separator.header-actions-separator {
+    margin: 10px 6px;
+    background-color: alpha(currentColor, 0.15);
+}

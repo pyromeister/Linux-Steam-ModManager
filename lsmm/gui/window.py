@@ -274,6 +274,11 @@ class ModManagerWindow(Adw.ApplicationWindow):
         # Downloads button next to Add Mod: needs the status line built above
         self.downloads_btn = DownloadsButton(self)
         self._content_header.pack_end(self.downloads_btn)
+        # Keep Downloads and Add Mod apart from the view switcher, so they
+        # don't read as more tabs (visual audit 2026-12-09)
+        actions_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        actions_sep.add_css_class("header-actions-separator")
+        self._content_header.pack_end(actions_sep)
 
         # Populate profiles tab initial state
         refresh_profiles_tab(self)
@@ -481,24 +486,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         panel.set_size_request(680, -1)
 
-        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        header_box.set_margin_top(12)
-        header_box.set_margin_bottom(8)
-        header_box.set_margin_start(12)
-        header_box.set_margin_end(12)
-
-        header_label = Gtk.Label(label="Installed Mods")
-        header_label.add_css_class("heading")
-        header_label.set_hexpand(True)
-        header_label.set_xalign(0)
-        header_box.append(header_label)
-
-        from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
-        header_box.append(build_bulk_toggle_buttons(self))
-
-        panel.append(header_box)
-
+        # No "Installed Mods" heading: the game header and the Mods tab already
+        # say where you are (visual audit 2026-12-09)
         tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        tools.set_margin_top(12)
         tools.set_margin_start(12)
         tools.set_margin_end(12)
         tools.set_margin_bottom(8)
@@ -561,6 +552,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.select_btn.connect("toggled", self._on_select_toggled)
         self.select_btn.set_sensitive(False)
         tools.append(self.select_btn)
+
+        from lsmm.gui.handlers.bulk_toggle import build_bulk_toggle_buttons
+        tools.append(build_bulk_toggle_buttons(self))
         panel.append(tools)
 
         self.mods_content_stack = Gtk.Stack()

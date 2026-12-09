@@ -79,6 +79,27 @@ LIGHT_SURFACES = {
 }
 
 
+# Text on those grey surfaces (visual audit 2026-12-09): libadwaita dims
+# secondary text with ~55 % opacity, which lands at 2.8-3.1:1 on the grey
+# surfaces above. These solid colours keep WCAG AA (4.5:1) on every light
+# surface, the sidebar's selected row included.
+LIGHT_DIM_TEXT = "#58585c"
+LIGHT_WARNING = "#7a5400"
+
+
+def light_text_css() -> str:
+    """Rules for dimmed text and warnings, only loaded in the light scheme."""
+    dim = f"opacity: 1; color: {LIGHT_DIM_TEXT};"
+    return (
+        f"@define-color warning_color {LIGHT_WARNING};\n"
+        f":root {{ --warning-color: {LIGHT_WARNING}; }}\n"
+        f".dim-label, .dimmed {{ {dim} }}\n"
+        f"row .subtitle {{ {dim} }}\n"
+        f"entry text placeholder, text placeholder {{ {dim} }}\n"
+        f".warning {{ color: {LIGHT_WARNING}; }}\n"
+    )
+
+
 def _hex_rgb(value: str) -> tuple[float, float, float]:
     return tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
 

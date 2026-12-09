@@ -47,3 +47,15 @@ def test_light_surfaces_are_a_touch_grey_and_keep_text_readable():
     assert LIGHT_BG == _rgb(LIGHT_SURFACES["window_bg_color"])
     css = css_for(LIGHT_SURFACES, custom_properties=True)
     assert "--window-bg-color: #ebebed;" in css and "@define-color view_bg_color" in css
+
+
+def test_light_mode_dimmed_text_and_warnings_meet_wcag_aa():
+    # Visual audit 2026-12-09: libadwaita's dimmed text fell to 2.8-3.1:1 on the grey surfaces
+    from lsmm.core.accent import LIGHT_DIM_TEXT, LIGHT_SURFACES, LIGHT_WARNING, light_text_css
+    selected_sidebar_row = "#d4d4d7"
+    for bg in [*LIGHT_SURFACES.values(), selected_sidebar_row]:
+        for fg in (LIGHT_DIM_TEXT, LIGHT_WARNING):
+            assert contrast(_rgb(fg), _rgb(bg)) >= 4.5, (fg, bg)
+    css = light_text_css()
+    assert f".dim-label, .dimmed {{ opacity: 1; color: {LIGHT_DIM_TEXT}; }}" in css
+    assert f"--warning-color: {LIGHT_WARNING};" in css
