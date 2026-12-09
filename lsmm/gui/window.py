@@ -87,6 +87,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_fetch_in_flight: set = set()
         self._tracked_rows: list = []  # get_first_child() hits Adwaita internals on PreferencesGroup
         self._known_updates: dict[str, dict] = {}  # slug -> mod name -> last update check result
+        self._listed_mods: tuple = (None, None)  # (slug, mods) of the last mod list refresh
+        self._mods_generation = 0  # bumped by every refresh; a late background read is dropped
         self.accent = GameAccent()
         self.accent.enabled = get_game_accent()
 
@@ -275,8 +277,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Thin delegators (external handlers call these via win._refresh_*) ────────
 
-    def _refresh_profiles_tab(self):
-        refresh_profiles_tab(self)
+    def _refresh_profiles_tab(self, mods: list | None = None):
+        refresh_profiles_tab(self, mods)
+        return False
 
     def _refresh_mod_engine_tab(self):
         refresh_mod_engine_tab(self)
@@ -351,12 +354,13 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 break
         self._content_stack.set_visible_child_name("game")
         self._update_load_order_panel()
-        self._refresh_mods()
+        # Reading the mod list touches every deployed file: do it off the UI
+        # thread so the window switches at once; the rows follow.
+        self._refresh_mods_async(then=self._refresh_profiles_tab)
         self._refresh_load_order()
         self._update_action_sensitivity()
         self.launch_btn.set_sensitive(bool(self.engine.profile.get("steam_app_id")))
         self._refresh_mod_engine_tab()
-        GLib.idle_add(self._refresh_profiles_tab)
         self._fetch_tracked_mods(slug)
 
         paths = getattr(self.engine, "paths", None)
@@ -562,6 +566,17 @@ class ModManagerWindow(Adw.ApplicationWindow):
         empty_status.set_description("Use Add Mod at the top to install mod archives or Nexus links")
         self.mods_content_stack.add_named(empty_status, "empty")
 
+        loading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        loading.set_valign(Gtk.Align.CENTER)
+        loading.set_halign(Gtk.Align.CENTER)
+        spinner = Adw.Spinner() if hasattr(Adw, "Spinner") else Gtk.Spinner(spinning=True)
+        spinner.set_size_request(32, 32)
+        loading.append(spinner)
+        loading_label = Gtk.Label(label="Loading mods…")
+        loading_label.add_css_class("dim-label")
+        loading.append(loading_label)
+        self.mods_content_stack.add_named(loading, "loading")
+
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
@@ -678,39 +693,96 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Mod list ──────────────────────────────────────────────────────────────
 
-    def _refresh_mods(self):
+    @staticmethod
+    def _read_mod_data(engine, slug) -> tuple[list, dict, dict]:
+        """Mods, manifest and conflicts of a game; safe to run in a thread.
+
+        Raises when the mod list itself cannot be read; dates and conflict
+        hints are optional.
+        """
+        mods = engine.list_mods()
+        manifest: dict = {}
+        conflicts: dict = {}
+        try:
+            from lsmm.core.installer import load_manifest
+            manifest = load_manifest(slug)
+            mod_age.add_install_dates(mods, manifest)
+        except Exception:
+            log.debug("No install dates for the mod list", exc_info=True)
+        try:
+            conflicts = engine.mod_conflicts()
+        except Exception:
+            log.debug("No conflict hints for the mod list", exc_info=True)
+        if not isinstance(manifest, dict):
+            manifest = {}
+        if not isinstance(conflicts, dict):
+            conflicts = {}
+        return mods, manifest, conflicts
+
+    def _clear_mod_rows(self) -> None:
         while child := self.mods_list.get_first_child():
             self.mods_list.remove(child)
         if self._selected_mods:
             self._selected_mods.clear()
             self._update_selection_bar()
 
+    def _refresh_mods_async(self, then=None) -> None:
+        """Like _refresh_mods, but reads the mods in a background thread.
+
+        ``then(mods)`` runs on the main loop once the rows are built.
+        """
+        self._mods_generation += 1
+        gen = self._mods_generation
+        engine, slug = self.engine, self._game_slug
+        self._listed_mods = (None, None)
+        self._clear_mod_rows()
+        if engine is None:
+            self._refresh_mods()
+            return
+        self.mods_content_stack.set_visible_child_name("loading")
+
+        def run():
+            try:
+                data, error = self._read_mod_data(engine, slug), None
+            except Exception as e:  # noqa: BLE001 - shown as a toast
+                data, error = None, e
+            _idle_once(self._on_mod_data_ready, gen, slug, data, error, then)
+
+        threading.Thread(target=run, daemon=True, name="lsmm-mod-list").start()
+
+    def _on_mod_data_ready(self, gen, slug, data, error, then) -> None:
+        if gen != self._mods_generation or slug != self._game_slug:
+            return  # another game or a newer refresh took over
+        if error is not None:
+            self._toast(f"Could not load mod list: {error}")
+            self.mods_content_stack.set_visible_child_name("empty")
+            self._update_active_set_label([])
+            if then is not None:
+                then(None)
+            return
+        self._refresh_mods(data)
+        if then is not None:
+            listed = self._listed_mods
+            then(listed[1] if listed[0] == slug else None)
+
+    def _refresh_mods(self, data: tuple | None = None):
+        """Rebuild the mod rows; ``data`` from _read_mod_data skips the read."""
+        self._mods_generation += 1
+        self._listed_mods = (None, None)
+        self._clear_mod_rows()
+
         if not self.engine:
             self.mods_content_stack.set_visible_child_name("empty")
             return
 
-        try:
-            mods = self.engine.list_mods()
-        except Exception as e:
-            self._toast(f"Could not load mod list: {e}")
-            self.mods_content_stack.set_visible_child_name("empty")
-            return
-        self._row_manifest: dict = {}
-        self._row_conflicts: dict = {}
-        try:
-            from lsmm.core.installer import load_manifest
-            self._row_manifest = load_manifest(self._game_slug)
-            mod_age.add_install_dates(mods, self._row_manifest)
-        except Exception:
-            log.debug("No install dates for the mod list", exc_info=True)
-        try:
-            self._row_conflicts = self.engine.mod_conflicts()
-        except Exception:
-            log.debug("No conflict hints for the mod list", exc_info=True)
-        if not isinstance(self._row_manifest, dict):
-            self._row_manifest = {}
-        if not isinstance(self._row_conflicts, dict):
-            self._row_conflicts = {}
+        if data is None:
+            try:
+                data = self._read_mod_data(self.engine, self._game_slug)
+            except Exception as e:
+                self._toast(f"Could not load mod list: {e}")
+                self.mods_content_stack.set_visible_child_name("empty")
+                return
+        mods, self._row_manifest, self._row_conflicts = data
 
         # Check for pending collection mods even if no installed mods yet
         active_name_check = _prof.get_active(self._game_slug) if self._game_slug else None
@@ -721,6 +793,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         )
         if not mods and not has_collection:
             self.mods_content_stack.set_visible_child_name("empty")
+            self._listed_mods = (self._game_slug, mods)
+            self._update_active_set_label(mods)
             return
 
         self.mods_content_stack.set_visible_child_name("list")
@@ -768,7 +842,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         self._update_filter_counts(mods)
         self.mods_list.invalidate_headers()
-        self._update_active_set_label()
+        self._listed_mods = (self._game_slug, mods)
+        self._update_active_set_label(mods)
 
     def _mod_sort_key(self, mod: dict) -> tuple:
         if self._mods_sort == SORT_NAME:
@@ -838,16 +913,20 @@ class ModManagerWindow(Adw.ApplicationWindow):
         from lsmm.gui.dialogs.update_results import show_update_results
         show_update_results(self, [entry["row"]], [])
 
-    def _update_active_set_label(self):
-        """Profile menu and mod counts in the game header."""
+    def _update_active_set_label(self, mods: list | None = None):
+        """Profile menu and mod counts in the game header.
+
+        ``mods`` may pass a mod list read a moment ago, to skip a second read.
+        """
         if not self._game_slug or not self.engine:
             self.hero.set_profiles([], None)
             self.hero.set_counts(0, 0)
-            return
-        try:
-            mods = self.engine.list_mods()
-        except Exception:
-            mods = []
+            return False
+        if mods is None:
+            try:
+                mods = self.engine.list_mods()
+            except Exception:
+                mods = []
         current = [m["name"] for m in mods if m.get("active")]
         self.hero.set_counts(len(mods), len(current))
         name = _prof.get_active(self._game_slug)
