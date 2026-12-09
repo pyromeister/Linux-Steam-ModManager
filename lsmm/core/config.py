@@ -110,6 +110,17 @@ def save_download_game_art(enabled: bool) -> None:
     _save_app_config(config)
 
 
+def get_game_accent() -> bool:
+    """Use a colour from the game's Steam art as the app accent (#154)."""
+    return bool(_load_app_config().get("game_accent", True))
+
+
+def save_game_accent(enabled: bool) -> None:
+    config = _load_app_config()
+    config["game_accent"] = bool(enabled)
+    _save_app_config(config)
+
+
 def get_path_overrides(app_id: str) -> dict:
     return _load_app_config().get("path_overrides", {}).get(str(app_id), {})
 

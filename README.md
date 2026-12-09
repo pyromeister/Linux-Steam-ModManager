@@ -54,6 +54,9 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 - Collection import and collection update checks
 - Mod update checks and “update all” flow
 - Release date of each mod (Nexus upload date, else install date), sort by oldest/newest and an “Old” filter for mods older than two years: the first suspects when a game patch breaks things. The date comes with the update check, no extra Nexus request
+- Conflict hints in the mod list: a mod that shares files with another one says which (“Overwrites 2 files of ArchiveXL”), and a “Problems” filter lists them all
+- Downloads button in the header: running download, queue (with Clear Queue) and the last installs, from any tab
+- Optional game colour: the accent follows the selected game's Steam artwork (Settings › Appearance › Game colour as accent)
 - Version and file size metadata in the mod list when available
 
 **Linux / Steam Deck support**

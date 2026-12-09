@@ -14,7 +14,7 @@ from lsmm.core.updater import check_for_update
 from lsmm.core.config import (
     get_steam_root, get_steam_candidates,
     get_nexus_api_key, is_update_snoozed,
-    get_check_updates_on_launch, get_download_game_art,
+    get_check_updates_on_launch, get_download_game_art, get_game_accent,
 )
 from lsmm.core.utils import (
     load_engine as _load_engine,
@@ -25,6 +25,8 @@ from lsmm.gui.widgets.mod_row import (
     GROUP_MODS, GROUP_ORDER, GROUP_TITLES, GROUP_UNMANAGED, ModRow, PendingModRow, mod_group,
 )
 from lsmm.gui.widgets.buttons import icon_label_button
+from lsmm.gui.accent import GameAccent
+from lsmm.gui.widgets.downloads_button import DownloadsButton
 from lsmm.gui.widgets.game_hero import GameHero
 from lsmm.gui.handlers.profiles import load_profile
 from lsmm.gui.handlers.selection import (
@@ -32,6 +34,7 @@ from lsmm.gui.handlers.selection import (
 )
 from lsmm.gui.handlers.updates import _idle_once
 from lsmm.core import mod_age, steam_art
+from lsmm.core.conflicts import conflict_text, conflict_tooltip
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
 from lsmm.gui.handlers.nxm import do_nxm_import
@@ -84,6 +87,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._tracked_fetch_in_flight: set = set()
         self._tracked_rows: list = []  # get_first_child() hits Adwaita internals on PreferencesGroup
         self._known_updates: dict[str, dict] = {}  # slug -> mod name -> last update check result
+        self.accent = GameAccent()
+        self.accent.enabled = get_game_accent()
 
         self._build_ui()
         self._update_setup_btn()
@@ -160,6 +165,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.install_btn.connect("clicked", self._on_install)
         self.install_btn.set_sensitive(False)
         header.pack_end(self.install_btn)
+        self._content_header = header
         content_view.add_top_bar(header)
 
         for name, handler in (("install-from-file", self._on_install), ("import-nxm", self._on_nxm_import)):
@@ -255,6 +261,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.status_label.connect("notify::label", lambda *_: self._update_status_visibility())
         self.progress_bar.connect("notify::visible", lambda *_: self._update_status_visibility())
         self._pulse_source_id: int | None = None
+
+        # Downloads button next to Add Mod: needs the status line built above
+        self.downloads_btn = DownloadsButton(self)
+        self._content_header.pack_end(self.downloads_btn)
 
         # Populate profiles tab initial state
         refresh_profiles_tab(self)
@@ -364,6 +374,16 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._window_title.set_subtitle("")
         self.split_view.set_show_content(True)
 
+    def show_activity(self) -> None:
+        """Open the Activity tab of the current game (Downloads popover)."""
+        if not self._game_slug:
+            self._toast("Select a game to see the full activity")
+            return
+        self._content_stack.set_visible_child_name("game")
+        self._title_stack.set_visible_child_name("switcher")
+        self._view_stack.set_visible_child_name("activity")
+        self.split_view.set_show_content(True)
+
     def _show_no_game(self):
         self.set_title("Linux Steam ModManager")
         self._window_title.set_title("Linux Steam ModManager")
@@ -371,6 +391,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self._content_page.set_title("Linux Steam ModManager")
         self._title_stack.set_visible_child_name("title")
         self.hero.set_visible(False)
+        self.accent.set_art(None)
         self.launch_btn.set_sensitive(False)
 
     def _init_steam_path(self):
@@ -406,10 +427,10 @@ class ModManagerWindow(Adw.ApplicationWindow):
         """Steam art for the header: local cache first, one download at most."""
         app_id = str((self.engine.profile or {}).get("steam_app_id") or "") if self.engine else ""
         if not app_id.isdigit():
-            self.hero.set_art(None)
+            self._set_art(None)
             return
         local = steam_art.find_local(get_steam_root(), app_id, "hero")
-        self.hero.set_art(local)
+        self._set_art(local)
         if local is not None or not get_download_game_art():
             return
 
@@ -420,9 +441,14 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _set_art(self, path) -> None:
+        """Header art and, when enabled in Settings, the game's accent colour."""
+        self.hero.set_art(path)
+        self.accent.set_art(path)
+
     def _on_game_art_ready(self, slug: str, path) -> None:
         if self._game_slug == slug:
-            self.hero.set_art(path)
+            self._set_art(path)
 
     def _focus_games_list(self):
         if self._game_slug is None:
@@ -476,7 +502,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         chips.update_property([Gtk.AccessibleProperty.LABEL], ["Filter"])
         first = None
         for mode, label in (("all", "All"), ("on", "On"), ("off", "Off"), ("updates", "Updates"),
-                            ("old", "Old")):
+                            ("old", "Old"), ("problems", "Problems")):
             chip = Gtk.ToggleButton(label=label)
             chip.add_css_class("pill")
             chip.add_css_class("filter-chip")
@@ -490,6 +516,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
             chips.append(chip)
         self._filter_buttons["updates"].set_visible(False)
         self._filter_buttons["old"].set_visible(False)
+        self._filter_buttons["problems"].set_visible(False)
+        self._filter_buttons["problems"].set_tooltip_text(
+            "Mods that share files with another mod: one of them overwrote the other")
         self._filter_buttons["old"].set_tooltip_text(
             "Mods whose file is older than two years: first suspects after a game patch")
         tools.append(chips)
@@ -664,11 +693,22 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._toast(f"Could not load mod list: {e}")
             self.mods_content_stack.set_visible_child_name("empty")
             return
+        self._row_manifest: dict = {}
+        self._row_conflicts: dict = {}
         try:
             from lsmm.core.installer import load_manifest
-            mod_age.add_install_dates(mods, load_manifest(self._game_slug))
+            self._row_manifest = load_manifest(self._game_slug)
+            mod_age.add_install_dates(mods, self._row_manifest)
         except Exception:
             log.debug("No install dates for the mod list", exc_info=True)
+        try:
+            self._row_conflicts = self.engine.mod_conflicts()
+        except Exception:
+            log.debug("No conflict hints for the mod list", exc_info=True)
+        if not isinstance(self._row_manifest, dict):
+            self._row_manifest = {}
+        if not isinstance(self._row_conflicts, dict):
+            self._row_conflicts = {}
 
         # Check for pending collection mods even if no installed mods yet
         active_name_check = _prof.get_active(self._game_slug) if self._game_slug else None
@@ -739,6 +779,16 @@ class ModManagerWindow(Adw.ApplicationWindow):
             self._mods_sort = SORT_OPTIONS[index][0]
             self._refresh_mods()
 
+    def _conflict_hint(self, name: str) -> dict:
+        """Text and tooltip of the row's conflict line, empty without conflict."""
+        conflicts = getattr(self, "_row_conflicts", None)
+        others = conflicts.get(name) if isinstance(conflicts, dict) else None
+        if not others:
+            return {}
+        manifest = getattr(self, "_row_manifest", None)
+        manifest = manifest if isinstance(manifest, dict) else {}
+        return {"conflict": conflict_text(name, others, manifest), "conflict_tip": conflict_tooltip(others)}
+
     def _make_mod_row(self, mod: dict) -> ModRow:
         updates = self._known_updates.get(self._game_slug or "", {})
         entry = updates.get(mod["name"])
@@ -752,6 +802,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
             on_update=self._on_update_one,
             on_uninstall=self._confirm_uninstall,
             on_select=self._on_mod_selected,
+            **self._conflict_hint(mod["name"]),
         )
         if self._selecting:
             row.set_selecting(True)
@@ -815,6 +866,8 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 return False
             if mode == "old" and not row.is_old:
                 return False
+            if mode == "problems" and not row.has_problem:
+                return False
         query = self.mods_search.get_text().strip().lower()
         if not query:
             return True
@@ -837,7 +890,12 @@ class ModManagerWindow(Adw.ApplicationWindow):
         n_old = sum(1 for m in mods if mod_group(m) != GROUP_UNMANAGED and mod_age.is_old(m))
         self._filter_buttons["old"].set_label(f"Old {n_old}")
         self._filter_buttons["old"].set_visible(n_old > 0)
-        if (n_updates == 0 and self._mods_filter == "updates") or (n_old == 0 and self._mods_filter == "old"):
+        conflicts = getattr(self, "_row_conflicts", None) or {}
+        n_problems = sum(1 for m in mods if m["name"] in conflicts)
+        self._filter_buttons["problems"].set_label(f"Problems {n_problems}")
+        self._filter_buttons["problems"].set_visible(n_problems > 0)
+        if (n_updates == 0 and self._mods_filter == "updates") or (n_old == 0 and self._mods_filter == "old") or (
+                n_problems == 0 and self._mods_filter == "problems"):
             self._filter_buttons["all"].set_active(True)
 
     def _on_filter_chip_toggled(self, chip, mode: str) -> None:

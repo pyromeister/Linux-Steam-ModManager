@@ -67,6 +67,20 @@ class BaseEngine(ABC):
     def list_mods(self) -> list[dict]:
         """Return list of installed mods: [{name, active, files}]"""
 
+    # --- Hints for the mod list ---
+
+    def mod_conflicts(self) -> dict[str, dict[str, list[str]]]:
+        """Installed mods that claim the same files: ``{mod: {other: [file, ...]}}``.
+
+        The default reads the manifest: two entries listing the same target
+        file means the later install overwrote the earlier one. Engines that
+        know more (rule-based conflicts, plugin records) may override this.
+        It must stay cheap: the GUI calls it on every mod list refresh.
+        """
+        from lsmm.core.installer import load_manifest
+        from lsmm.core.conflicts import file_conflicts
+        return file_conflicts(load_manifest(self.game_slug), self.game_slug)
+
     # --- Load order (only implement if has_load_order = True) ---
 
     def get_load_order(self) -> list[str]:
