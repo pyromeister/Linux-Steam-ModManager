@@ -127,6 +127,6 @@ jobs:
 
       - name: Smoke test inside the sandbox build
         run: |
-          flatpak-builder --run flatpak_app flatpak/io.github.pyromeister.lsmm.yml \
+          flatpak-builder --disable-rofiles-fuse --run flatpak_app flatpak/io.github.pyromeister.lsmm.yml \
             python3 -c "import py7zr, defusedxml, lsmm.core.installer; print('imports ok')"
-          flatpak-builder --run flatpak_app flatpak/io.github.pyromeister.lsmm.yml sh -c "command -v unrar && command -v lsmm-gui"
+          flatpak-builder --disable-rofiles-fuse --run flatpak_app flatpak/io.github.pyromeister.lsmm.yml sh -c "command -v unrar && command -v lsmm-gui"
