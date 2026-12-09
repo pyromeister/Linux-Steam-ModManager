@@ -12,7 +12,7 @@ from gi.repository import Adw, Gtk, Gio, Pango
 
 from lsmm.gui.widgets.buttons import icon_label_button
 from lsmm.core import steam_art
-from lsmm.core.config import GAMES_DIR, get_download_game_art, get_steam_root
+from lsmm.core.config import USER_GAMES_DIR, get_download_game_art, get_steam_root
 from lsmm.core.utils import available_games
 from lsmm.gui.handlers.updates import _idle_once
 
@@ -248,7 +248,8 @@ def add_game(win, _btn):
     filters.set_name("JSON profiles (*.json)")
     filters.add_pattern("*.json")
     dialog.set_filters(_list_store_from_filter(filters))
-    dialog.set_initial_folder(Gio.File.new_for_path(str(GAMES_DIR)))
+    if USER_GAMES_DIR.is_dir():
+        dialog.set_initial_folder(Gio.File.new_for_path(str(USER_GAMES_DIR)))
     dialog.open(win, None, lambda d, r: _on_game_profile_selected(win, d, r))
 
 
@@ -260,11 +261,14 @@ def _on_game_profile_selected(win, dialog, result):
     if f is None:
         return
     src = Path(f.get_path())
-    dst = GAMES_DIR / src.name
+    # User profiles go to ~/.config: the bundled folder is read-only in the
+    # Flatpak and belongs to the package everywhere else.
+    dst = USER_GAMES_DIR / src.name
     if dst.exists():
         win._toast(f"Profile already exists: {src.name}")
         return
     try:
+        USER_GAMES_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         win._refresh_games()
         win._toast(f"Added game profile: {src.stem}")
@@ -277,7 +281,8 @@ def confirm_remove_game(win, slug: str):
     dialog = Adw.MessageDialog(
         transient_for=win,
         heading=f'Remove "{name}"?',
-        body="This deletes the game profile file from games/. Installed mods are not affected.",
+        body=("This deletes your game profile file from ~/.config/linux-mod-manager/games/. "
+              "Installed mods are not affected; a bundled profile of the same game stays."),
     )
     dialog.add_response("cancel", "Cancel")
     dialog.add_response("remove", "Remove Profile")
@@ -288,7 +293,10 @@ def confirm_remove_game(win, slug: str):
 
 
 def do_remove_game(win, slug: str):
-    path = GAMES_DIR / f"{slug}.json"
+    path = USER_GAMES_DIR / f"{slug}.json"
+    if not path.is_file():
+        win._toast(f"Failed to remove: {slug} is a bundled game, only your own profiles can be removed")
+        return
     try:
         path.unlink()
     except Exception as e:

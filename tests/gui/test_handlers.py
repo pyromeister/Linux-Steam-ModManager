@@ -224,7 +224,7 @@ def test_uninstall_se(win, fake_dialogs):
 def games_dir(tmp_path, monkeypatch):
     d = tmp_path / "games"
     d.mkdir()
-    monkeypatch.setattr(games, "GAMES_DIR", d)
+    monkeypatch.setattr(games, "USER_GAMES_DIR", d)
     return d
 
 
@@ -237,6 +237,17 @@ def test_add_game_profile_copies_file(win, games_dir, tmp_path):
     assert (games_dir / "mygame.json").exists()
     assert toasts(win) == ["Added game profile: mygame"]
     win._refresh_games.assert_called_once()
+
+
+def test_add_game_profile_creates_user_dir(win, tmp_path, monkeypatch):
+    target = tmp_path / "config" / "games"
+    monkeypatch.setattr(games, "USER_GAMES_DIR", target)
+    src = tmp_path / "other.json"
+    src.write_text("{}")
+    dialog = MagicMock()
+    dialog.open_finish.return_value.get_path.return_value = str(src)
+    games._on_game_profile_selected(win, dialog, None)
+    assert (target / "other.json").exists()
 
 
 def test_add_game_profile_existing_and_cancelled(win, games_dir, tmp_path):

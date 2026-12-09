@@ -31,6 +31,14 @@ workflows for Nexus Mods, and a lot of hardening under the hood.
 - FOMOD installers now also run for NXM downloads, and archives that ship
   alternative versions in separate folders ask which one to install.
 
+**Frameworks and load order**
+- BepInEx and RED4ext under Proton: LSMM writes the needed DLL overrides
+  (`WINEDLLOVERRIDES`) into the game's Steam launch options itself, keeps
+  your other options and a backup of Steam's file (#34).
+- "Install LOOT" sets up LOOT via Flatpak when it is missing (#105).
+- RimWorld: the Engine tab shows whether HarmonyRimWorld is installed and if
+  a newer version exists (#106).
+
 **Cyberpunk 2077**
 - Staged mods are deployed as hard links, which Proton handles reliably.
 - Unmanaged files are backed up on a confirmed overwrite and restored on
@@ -62,7 +70,8 @@ workflows for Nexus Mods, and a lot of hardening under the hood.
 
 - Not yet tested on a real system: archive installs for BepInEx, SMAPI and
   RimWorld, and the log export.
-- BepInEx games still need the `winhttp` DLL override set by hand (#34).
+- The automatic DLL overrides (#34), the LOOT install (#105) and the
+  Harmony status (#106) still need a live test on a real system.
 - Manual Steam Deck QA (#55, #56) is still open.
 
 ## Release day checklist
