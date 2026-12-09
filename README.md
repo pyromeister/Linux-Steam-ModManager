@@ -39,7 +39,7 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 
 **Built around your games**
 - Games sidebar with each game's Steam artwork, read from your local Steam library (downloaded once and cached only if Steam has none); game header with **Launch** button, profile picker and framework status
-- Mod list grouped into Frameworks, Mods and *Found in game folder*, with on/off switches, search, filter chips (All, On, Off, Updates, Old, Problems) and sorting by name or age
+- Mod list grouped into Frameworks, Mods and *Found in the game folder*, with on/off switches, search, filter chips (All, On, Off, Updates, Old, Problems) and sorting by name or age
 - Release date of each mod and an “Old” badge for mods older than two years: the first suspects when a game patch breaks things
 - Conflict hints: a mod that shares files with another one says which (“Overwrites 2 files of ArchiveXL”); the “Problems” filter lists them all
 - Downloads button in the header (running download, queue, last installs) and an Activity tab with details for failed operations
