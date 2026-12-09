@@ -106,10 +106,12 @@ def refresh_profiles_tab(win):
     win._profiles_active_label.set_text(f"Active: {active_name}" if active_name else "")
 
     mods_overview = None
+    installed: list[str] | None = None
     if win.engine:
         try:
             mods = win.engine.list_mods()
             mods_overview = (sum(1 for m in mods if m["active"]), len(mods))
+            installed = [m["name"] for m in mods]
         except Exception:
             pass
 
@@ -117,7 +119,21 @@ def refresh_profiles_tab(win):
         win._profiles_list.append(_make_system_profile_row(win, name, active_name, mods_overview))
 
     for name, data in all_profiles.items():
-        win._profiles_list.append(_make_profile_row(win, name, data, active_name, slug, mods_overview))
+        win._profiles_list.append(
+            _make_profile_row(win, name, data, active_name, slug, profile_overview(data, installed)))
+
+
+def profile_overview(data: dict, installed: list[str] | None) -> tuple[int, int] | None:
+    """(mods this profile turns on, installed mods), for the profile's subtitle.
+
+    Counts the profile's own list, not the game's current state, so every
+    profile row shows its own number.
+    """
+    if installed is None:
+        return None
+    names = set(installed)
+    wanted = {n for n in data.get("active_mods", []) if n in names}
+    return len(wanted), len(names)
 
 
 def _make_system_profile_row(win, name, active_name, mods_overview=None):

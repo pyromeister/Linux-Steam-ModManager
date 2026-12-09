@@ -30,6 +30,26 @@
 
   <launchable type="desktop-id">io.github.pyromeister.lsmm.desktop</launchable>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>Installed mods per game, with release dates and conflict hints</caption>
+      <image type="source" width="1270" height="790">https://raw.githubusercontent.com/pyromeister/Linux-Steam-ModManager/main/docs/screenshots/mods.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Mod profiles to switch between setups in one click</caption>
+      <image type="source" width="1270" height="790">https://raw.githubusercontent.com/pyromeister/Linux-Steam-ModManager/main/docs/screenshots/profiles.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The Problems filter lists mods that share files</caption>
+      <image type="source" width="1270" height="790">https://raw.githubusercontent.com/pyromeister/Linux-Steam-ModManager/main/docs/screenshots/problems.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#a8c5e6</color>
+    <color type="primary" scheme_preference="dark">#1c2a3a</color>
+  </branding>
+
   <url type="homepage">https://github.com/pyromeister/Linux-Steam-ModManager</url>
   <url type="bugtracker">https://github.com/pyromeister/Linux-Steam-ModManager/issues</url>
 
