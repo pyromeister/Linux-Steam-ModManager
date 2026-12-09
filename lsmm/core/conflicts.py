@@ -81,12 +81,14 @@ def conflict_text(mod: str, others: dict[str, list[str]], manifest: dict) -> str
     return f"Shares {n} {noun} with {other}"
 
 
-def conflict_tooltip(others: dict[str, list[str]], limit: int = 8) -> str:
+def conflict_tooltip(others: dict[str, list[str]], limit: int = 8, mod_limit: int = 10) -> str:
     lines = []
-    for other, files in sorted(others.items()):
+    for other, files in sorted(others.items())[:mod_limit]:
         lines.append(f"{other}:")
         for f in files[:limit]:
             lines.append(f"  {Path(f).name}")
         if len(files) > limit:
             lines.append(f"  … and {len(files) - limit} more")
+    if len(others) > mod_limit:
+        lines.append(f"… and {len(others) - mod_limit} more mods")
     return "\n".join(lines)
