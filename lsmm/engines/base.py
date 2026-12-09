@@ -3,8 +3,11 @@ BaseEngine — abstract interface all engine plugins must implement.
 The GUI reads capability flags to decide which panels to show.
 """
 
+import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 class BaseEngine(ABC):
@@ -19,6 +22,10 @@ class BaseEngine(ABC):
     # Kinds from list_mods() that "Enable All" / "Disable All" never touch.
     # Frameworks (BepInEx, RED4ext, SMAPI ...) must stay on: mods need them.
     bulk_toggle_skip_kinds: frozenset = frozenset({"framework"})
+    # DLLs the framework proxies under Proton (BepInEx: winhttp, RED4ext:
+    # version + winmm). LSMM writes ``WINEDLLOVERRIDES="<dll>=n,b"`` into the
+    # game's Steam launch options for them (#34).
+    wine_dll_overrides: tuple[str, ...] = ()
 
     def __init__(self, game_profile: dict):
         self.profile = game_profile
@@ -42,6 +49,119 @@ class BaseEngine(ABC):
     def framework_config(self) -> dict:
         """Return the framework-specific profile config dict (e.g. bepinex/smapi block)."""
         return {}
+
+    # --- Steam launch options (#34) ---
+
+    def needs_wine_dll_overrides(self) -> bool:
+        """True for a Proton game whose framework loads through a proxy DLL."""
+        return bool(self.wine_dll_overrides) and bool((self.profile or {}).get("proton"))
+
+    def apply_wine_dll_overrides(self):
+        """Merge this engine's DLL overrides into every Steam user's launch options.
+
+        Idempotent; other launch options are kept. Returns the
+        :class:`~lsmm.core.steam_launch.LaunchUpdate`. Raises RuntimeError when
+        Steam or a launch-options block for the game cannot be found, so the
+        caller can fall back to showing the option for manual copying.
+        """
+        from lsmm.core import config, steam_launch
+        steam_root = config.get_steam_root()
+        if steam_root is None:
+            raise RuntimeError(
+                f"Steam root was not found; cannot configure {self._override_label()} DLL overrides"
+            )
+        update = steam_launch.update_wine_dll_overrides(
+            steam_root, self.profile["steam_app_id"], add=self.wine_dll_overrides,
+        )
+        if not update.found:
+            raise RuntimeError(
+                "No Steam localconfig.vdf has launch options for this game yet; "
+                "start the game from Steam once (or open its Properties) and retry"
+            )
+        if update.failed and not update.changed and not any(
+            self._has_overrides(option) for option in update.options
+        ):
+            raise RuntimeError("Could not write Steam launch options (localconfig.vdf)")
+        return update
+
+    def configure_launch(self):
+        """Prepare the launch: write DLL overrides where needed, else build the option.
+
+        Returns a :class:`~lsmm.core.steam_launch.LaunchSetup`. Engines whose
+        framework needs DLL overrides under Proton get them written into Steam;
+        if that is impossible, the option comes back for manual copying with
+        the reason. Other engines return :meth:`setup_launch` unchanged.
+        Raises RuntimeError when the framework is not installed.
+        """
+        from lsmm.core import config, steam_launch
+        if not self.needs_wine_dll_overrides():
+            return steam_launch.LaunchSetup(self.setup_launch(), automatic=False)
+        installed = getattr(self, "is_framework_installed", lambda: True)
+        if not installed():
+            raise RuntimeError(f"{self._override_label()} is not installed — install it first")
+        try:
+            update = self.apply_wine_dll_overrides()
+        except RuntimeError as error:
+            manual = steam_launch.merge_wine_dll_overrides("", self.wine_dll_overrides)
+            return steam_launch.LaunchSetup(manual, automatic=False, problem=str(error))
+        return steam_launch.LaunchSetup(
+            update.options[0],
+            automatic=True,
+            steam_running=steam_launch.steam_is_running(config.get_steam_root()),
+        )
+
+    def setup_launch(self) -> str:
+        """The Steam launch option this game's framework needs."""
+        raise NotImplementedError
+
+    def ensure_wine_dll_overrides(self) -> str | None:
+        """Set the overrides after a framework install, if this game needs them.
+
+        Best effort, so an install never fails on it: returns the resulting
+        launch options, or None when nothing was needed or could be written (no
+        Steam found, game never started from Steam ...). The launch setup
+        dialog then shows the option for manual copying.
+        """
+        installed = getattr(self, "is_framework_installed", lambda: True)
+        if not self.needs_wine_dll_overrides() or not installed():
+            return None
+        try:
+            return self.apply_wine_dll_overrides().options[0]
+        except Exception as error:  # noqa: BLE001 - reported, never fatal
+            logger.warning(
+                "%s DLL override not set automatically: %s", self._override_label(), error
+            )
+            return None
+
+    def remove_wine_dll_overrides(self) -> bool:
+        """Take this engine's DLL overrides out of the Steam launch options again.
+
+        Best effort, for when the framework is uninstalled: returns True when a
+        file changed, never raises.
+        """
+        if not self.needs_wine_dll_overrides():
+            return False
+        from lsmm.core import config, steam_launch
+        try:
+            steam_root = config.get_steam_root()
+            if steam_root is None:
+                return False
+            update = steam_launch.update_wine_dll_overrides(
+                steam_root, self.profile["steam_app_id"], remove=self.wine_dll_overrides,
+            )
+        except Exception:  # noqa: BLE001 - uninstall must not fail on this
+            logger.warning(
+                "Could not remove DLL overrides from Steam launch options", exc_info=True
+            )
+            return False
+        return bool(update.changed)
+
+    def _has_overrides(self, option: str) -> bool:
+        from lsmm.core import steam_launch
+        return steam_launch.merge_wine_dll_overrides(option, self.wine_dll_overrides) == option.strip()
+
+    def _override_label(self) -> str:
+        return getattr(self, "framework_name", None) or "framework"
 
     # --- Required ---
 

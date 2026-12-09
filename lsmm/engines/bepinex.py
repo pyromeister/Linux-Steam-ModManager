@@ -57,6 +57,8 @@ class BepInExEngine(BaseEngine):
     has_framework_setup = True
     supports_staging = True
     framework_name = "BepInEx"
+    # Windows BepInEx loads through Doorstop's winhttp.dll proxy (#34).
+    wine_dll_overrides = ("winhttp",)
 
     def __init__(self, profile: dict):
         super().__init__(profile)
@@ -196,6 +198,7 @@ class BepInExEngine(BaseEngine):
             tmp_zip.unlink(missing_ok=True)
 
         logger.info(f"✓ BepInEx {version} installed to {self.game_root}")
+        self.ensure_wine_dll_overrides()
         return version
 
     # ── Install ──────────────────────────────────────────────────────────────
@@ -240,6 +243,7 @@ class BepInExEngine(BaseEngine):
                 record_install(name, archive_path, installed, game_slug=game_slug,
                                archive_cache=archive_cache, backups=backups,
                                nexus_meta=nexus_meta)
+                self.ensure_wine_dll_overrides()
             else:
                 # Flat archive → stage + folder symlink in plugins_dir
                 src_root = tmp
@@ -294,6 +298,12 @@ class BepInExEngine(BaseEngine):
         logger.info("✓ Removed untracked BepInEx")
 
     def uninstall(self, mod_name: str) -> None:
+        self._uninstall_mod(mod_name)
+        if mod_name in ("BepInEx", self.framework_name,) and not self.is_framework_installed():
+            # The proxy DLL is gone: its override would only confuse Wine (#34).
+            self.remove_wine_dll_overrides()
+
+    def _uninstall_mod(self, mod_name: str) -> None:
         game_slug = self.profile.get("slug")
         entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:

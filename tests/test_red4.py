@@ -161,7 +161,7 @@ def test_setup_launch_updates_steam_options_without_discarding_existing(engine, 
     localconfig = tmp_path / "userdata/7/config/localconfig.vdf"
     localconfig.parent.mkdir(parents=True)
     localconfig.write_text('"1091500"\n{\n\t"LaunchOptions"\t\t"MANGOHUD=1 %command% --foo"\n}\n')
-    with patch("lsmm.engines.red4.get_steam_root", return_value=tmp_path):
+    with patch("lsmm.core.config.get_steam_root", return_value=tmp_path):
         option = engine.setup_launch()
     assert "MANGOHUD=1" in option and "--foo" in option
     assert "version=n,b;winmm=n,b" in localconfig.read_text()
@@ -180,7 +180,7 @@ def test_setup_launch_merges_each_steam_users_options_independently(engine, tmp_
             f'"1091500"\n{{\n\t"LaunchOptions"\t\t"{option}"\n}}\n'
         )
         configs.append(localconfig)
-    with patch("lsmm.engines.red4.get_steam_root", return_value=tmp_path):
+    with patch("lsmm.core.config.get_steam_root", return_value=tmp_path):
         engine.setup_launch()
     assert "MANGOHUD=1" in configs[0].read_text()
     assert "gamescope" in configs[1].read_text()

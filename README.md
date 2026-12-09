@@ -45,7 +45,7 @@ LSMM is a native GTK4/libadwaita mod manager that handles the mod lifecycle — 
 **Game-specific support**
 - Bethesda plugin management and script-extender helpers for SFSE, SKSE, F4SE, and NVSE
 - Cyberpunk 2077 support for ArchiveXL, redscript, Cyber Engine Tweaks, RED4ext, and REDmod
-- BepInEx framework setup for supported Unity games
+- BepInEx framework setup for supported Unity games; under Proton LSMM sets the `winhttp` DLL override in the Steam launch options itself (your other options are kept)
 - SMAPI setup for Stardew Valley and native load-order management for RimWorld
 
 **Nexus Mods integration**
