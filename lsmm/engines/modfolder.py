@@ -274,7 +274,7 @@ class ModFolderEngine(BaseEngine):
             else:
                 dest = self.mods_dir / name
                 logger.info("Installing files...")
-                installed, backups = install_files(src_root, dest, game_slug, name, bethesda_rules=False)
+                installed, backups = install_files(src_root, dest, game_slug, name)
                 record_install(
                     name, archive_path, installed,
                     game_slug=game_slug, archive_cache=archive_cache,

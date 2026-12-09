@@ -41,7 +41,7 @@ from lsmm.gui.handlers.nxm import do_nxm_import
 from lsmm.gui.handlers.updates import do_check_updates
 
 from lsmm.gui.handlers.games import build_games_panel, confirm_remove_game, refresh_games
-from lsmm.gui.handlers.load_order import build_load_order_panel, refresh_load_order
+from lsmm.gui.handlers.load_order import build_load_order_panel, loot_sort_available, refresh_load_order
 from lsmm.gui.handlers.profiles import build_profiles_tab, refresh_profiles_tab
 from lsmm.gui.handlers.mod_engine import build_mod_engine_tab, refresh_mod_engine_tab
 from lsmm.gui.handlers import setup as setup_handler
@@ -461,6 +461,9 @@ class ModManagerWindow(Adw.ApplicationWindow):
     def _update_load_order_panel(self):
         has_lo = self.engine.has_load_order
         self._lo_page.set_visible(has_lo)
+        loot_btn = getattr(self, "_loot_btn", None)
+        if loot_btn is not None:
+            loot_btn.set_visible(loot_sort_available(self.engine))
 
     # ── Mods panel ────────────────────────────────────────────────────────────
 

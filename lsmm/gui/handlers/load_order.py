@@ -62,6 +62,7 @@ def build_load_order_panel(win):
     loot_btn.set_tooltip_text("Sort load order with LOOT" if loot_cmd else _LOOT_INSTALL_HINT)
     loot_btn.connect("clicked", lambda _: do_sort_with_loot(win))
     btn_box.append(loot_btn)
+    win._loot_btn = loot_btn
 
     inner.append(btn_box)
 
@@ -102,8 +103,16 @@ def save_order(win):
     win._toast("Load order saved")
 
 
+def loot_sort_available(engine) -> bool:
+    """True when the engine's load order can be sorted with LOOT (Bethesda only)."""
+    return bool(engine and getattr(engine, "has_loot_sort", False))
+
+
 def do_sort_with_loot(win) -> None:
     """Run LOOT sort in a background thread; refresh load order on success."""
+    if not loot_sort_available(win.engine):
+        return
+
     def run():
         try:
             sort_with_loot(win.engine.profile, win.engine.paths.game_root)

@@ -105,3 +105,29 @@ def test_load_order_not_refreshed_on_sort_failure():
         event.wait(timeout=2)
 
     win._refresh_load_order.assert_not_called()
+
+
+# ── LOOT is Bethesda-only: other load-order engines must not offer it ─────────
+
+def test_loot_sort_only_for_bethesda_engines():
+    from lsmm.engines.base import BaseEngine
+    from lsmm.engines.bethesda import BethesdaEngine
+    from lsmm.engines.rimworld import RimWorldEngine
+    from lsmm.engines.red4 import RED4Engine
+    from lsmm.gui.handlers.load_order import loot_sort_available
+
+    assert BaseEngine.has_loot_sort is False
+    assert BethesdaEngine.has_loot_sort is True
+    assert RimWorldEngine.has_load_order is True
+    assert RimWorldEngine.has_loot_sort is False
+    assert RED4Engine.has_loot_sort is False
+    assert loot_sort_available(None) is False
+
+
+def test_sort_with_loot_ignored_for_engine_without_loot():
+    win = _window()
+    win.engine.has_loot_sort = False
+    with patch("lsmm.gui.handlers.load_order.sort_with_loot") as sort:
+        do_sort_with_loot(win)
+    sort.assert_not_called()
+    win._toast.assert_not_called()
