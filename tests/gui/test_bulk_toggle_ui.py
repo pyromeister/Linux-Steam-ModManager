@@ -47,12 +47,22 @@ def win(monkeypatch):
     return w
 
 
+def test_buttons_live_in_the_more_menu(win):
+    # Visual audit 2026-12-09: no permanent row above the list for bulk actions
+    popover = win.bulk_menu_btn.get_popover()
+    box = popover.get_child()
+    assert box.get_first_child() is win.enable_all_btn
+    assert box.get_last_child() is win.disable_all_btn
+
+
 def test_buttons_follow_engine_capability(win):
     bulk_toggle.update_bulk_toggle_sensitivity(win)
     assert win.enable_all_btn.get_sensitive() and win.disable_all_btn.get_sensitive()
+    assert win.bulk_menu_btn.get_sensitive()
     win.engine.has_activation_toggle = False
     bulk_toggle.update_bulk_toggle_sensitivity(win)
     assert not win.disable_all_btn.get_sensitive()
+    assert not win.bulk_menu_btn.get_sensitive()
     win.engine = None
     bulk_toggle.update_bulk_toggle_sensitivity(win)
     assert not win.enable_all_btn.get_sensitive()

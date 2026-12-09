@@ -1,4 +1,4 @@
-"""Mods tab: "Enable All" / "Disable All" buttons."""
+"""Mods tab: "Enable All" / "Disable All" in the toolbar's "More" menu."""
 
 import threading
 
@@ -9,33 +9,53 @@ from gi.repository import GLib, Gtk
 from lsmm.core.bulk_toggle import set_all_mods_active
 
 
-def build_bulk_toggle_buttons(win) -> Gtk.Box:
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-    box.add_css_class("linked")
+def build_bulk_toggle_buttons(win) -> Gtk.MenuButton:
+    """A "More" menu at the end of the mods toolbar holding Enable All / Disable All.
+
+    Rarely used bulk actions don't need a permanent place above the list
+    (visual audit 2026-12-09). They stay real buttons in a popover so the
+    progress text ("Enabling 3/9…") still shows on them.
+    """
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.set_margin_top(6)
+    box.set_margin_bottom(6)
+    box.set_margin_start(6)
+    box.set_margin_end(6)
+    popover = Gtk.Popover()
+    popover.set_child(box)
     win.enable_all_btn = Gtk.Button(label="Enable All")
     win.enable_all_btn.set_tooltip_text(
         "Enable every installed mod (only the ones shown, while searching). "
         "Frameworks stay as they are."
     )
-    win.enable_all_btn.connect("clicked", lambda _b: on_set_all(win, True))
+    win.enable_all_btn.connect("clicked", lambda _b: (popover.popdown(), on_set_all(win, True)))
     win.disable_all_btn = Gtk.Button(label="Disable All")
     win.disable_all_btn.set_tooltip_text(
         "Disable every installed mod (only the ones shown, while searching). "
         "Frameworks like BepInEx, RED4ext or SMAPI stay enabled."
     )
-    win.disable_all_btn.connect("clicked", lambda _b: on_set_all(win, False))
+    win.disable_all_btn.connect("clicked", lambda _b: (popover.popdown(), on_set_all(win, False)))
     for btn in (win.enable_all_btn, win.disable_all_btn):
         btn.add_css_class("flat")
-        btn.set_valign(Gtk.Align.CENTER)
+        btn.get_child().set_xalign(0)
         btn.set_sensitive(False)
         box.append(btn)
-    return box
+    win.bulk_menu_btn = Gtk.MenuButton()
+    win.bulk_menu_btn.set_icon_name("view-more-symbolic")
+    win.bulk_menu_btn.add_css_class("flat")
+    win.bulk_menu_btn.set_valign(Gtk.Align.CENTER)
+    win.bulk_menu_btn.set_tooltip_text("More actions")
+    win.bulk_menu_btn.update_property([Gtk.AccessibleProperty.LABEL], ["More actions"])
+    win.bulk_menu_btn.set_popover(popover)
+    return win.bulk_menu_btn
 
 
 def update_bulk_toggle_sensitivity(win) -> None:
     engine = getattr(win, "engine", None)
-    ok = bool(engine and getattr(engine, "has_activation_toggle", False))
-    ok = ok and not getattr(win, "_bulk_toggle_running", False)
+    has_toggle = bool(engine and getattr(engine, "has_activation_toggle", False))
+    ok = has_toggle and not getattr(win, "_bulk_toggle_running", False)
+    if getattr(win, "bulk_menu_btn", None) is not None:
+        win.bulk_menu_btn.set_sensitive(has_toggle)  # stays open-able to show progress
     win.enable_all_btn.set_sensitive(ok)
     win.disable_all_btn.set_sensitive(ok)
 

@@ -13,7 +13,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gtk
 
-from lsmm.core.accent import LIGHT_SURFACES, accent_colors, css_for, dominant_hue
+from lsmm.core.accent import LIGHT_SURFACES, accent_colors, css_for, dominant_hue, light_text_css
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,12 @@ class LightSurfaces:
 
     def __init__(self):
         self._provider = Gtk.CssProvider()
-        _load_css(self._provider, css_for(LIGHT_SURFACES, _has_custom_properties()))
+        css = css_for(LIGHT_SURFACES, _has_custom_properties())
+        if _has_custom_properties():
+            css += light_text_css()
+        else:  # no :root variables before GTK 4.16
+            css += "\n".join(line for line in light_text_css().splitlines() if not line.startswith(":root"))
+        _load_css(self._provider, css)
         self._installed = False
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_: self.apply())
         self.apply()
