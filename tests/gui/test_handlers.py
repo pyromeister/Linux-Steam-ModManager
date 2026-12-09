@@ -101,6 +101,68 @@ def test_set_version_label_colours():
     assert not lbl.has_css_class("success") and not lbl.has_css_class("warning")
 
 
+@pytest.mark.parametrize("installed, version, latest, checking, text", [
+    (False, None, None, False, "Not installed"),
+    (False, None, "2.3.6.0", False, "Not installed — v2.3.6.0 available"),
+    (True, "2.3.3.0", None, True, "✓ v2.3.3.0 — checking…"),
+    (True, "2.3.3.0", "2.3.6.0", False, "✓ v2.3.3.0 — v2.3.6.0 available"),
+    (True, "2.3.6.0", "2.3.6.0", False, "✓ v2.3.6.0 — up to date"),
+    (True, None, "2.3.6.0", False, "✓ Installed"),
+    (True, "2.3.3.0", None, False, "✓ v2.3.3.0"),
+])
+def test_dependency_label(installed, version, latest, checking, text):
+    assert mod_engine.dependency_label(installed, version, latest, checking) == text
+
+
+class _SyncThread:
+    def __init__(self, target=None, daemon=None, **_kwargs):
+        self._target = target
+
+    def start(self):
+        self._target()
+
+
+def test_harmony_row_shows_update_and_releases_link(win, monkeypatch):
+    """#106: installed Harmony, newer release → warning text + visible link."""
+    monkeypatch.setattr(mod_engine.threading, "Thread", _SyncThread)
+    monkeypatch.setattr(mod_engine.GLib, "idle_add", lambda fn, *a: fn(*a))
+    win._deps_group = Adw.PreferencesGroup()
+    win._dep_rows = []
+    calls = []
+    win.engine.dependency_status.return_value = [{
+        "name": "Harmony", "installed": True, "version": "2.3.3.0", "path": None,
+        "url": "https://github.com/pardeike/HarmonyRimWorld/releases/latest",
+        "latest": lambda: calls.append(1) or "2.3.6.0",
+    }]
+    mod_engine.refresh_dependencies(win)
+    mod_engine.refresh_dependencies(win)  # a second refresh replaces the row
+    assert len(win._dep_rows) == 1 and win._deps_group.get_visible()
+    row = win._dep_rows[0]
+    texts, links = [], []
+    child = row.get_first_child()
+    stack = [child] if child else []
+    while stack:
+        widget = stack.pop()
+        if isinstance(widget, Gtk.LinkButton):
+            links.append(widget)
+        elif isinstance(widget, Gtk.Label):
+            texts.append(widget.get_text())
+        if widget.get_first_child():
+            stack.append(widget.get_first_child())
+        if widget.get_next_sibling():
+            stack.append(widget.get_next_sibling())
+    assert "✓ v2.3.3.0 — v2.3.6.0 available" in texts
+    assert links and links[0].get_visible()
+
+
+def test_no_library_group_for_engines_without_dependencies(win):
+    win._deps_group = Adw.PreferencesGroup()
+    win._dep_rows = []
+    win.engine.dependency_status.return_value = []
+    mod_engine.refresh_dependencies(win)
+    assert not win._deps_group.get_visible()
+
+
 def test_ensure_ini_success_and_failure(win):
     mod_engine.on_ensure_ini(win, None)
     assert toasts(win) == ["✓ INI settings applied"]

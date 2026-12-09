@@ -163,6 +163,18 @@ class BaseEngine(ABC):
     def _override_label(self) -> str:
         return getattr(self, "framework_name", None) or "framework"
 
+    # --- Libraries mods depend on (Engine tab) ---
+
+    def dependency_status(self) -> list[dict]:
+        """Libraries this game's mods often need, shown read-only in the Engine tab.
+
+        Each entry: ``name``, ``installed`` (bool), ``version`` (str or None),
+        ``url`` (where the user gets it) and ``latest`` (callable returning
+        the newest version or None; may use the network, so call it in a
+        thread; implementations ask at most once per run). Empty by default.
+        """
+        return []
+
     # --- Required ---
 
     @abstractmethod
