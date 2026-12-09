@@ -55,34 +55,56 @@ def handle_setup_bepinex(win):
     dialog.present()
 
 
+def launch_dialog_body(fw: str, setup) -> str:
+    """Pango markup for the launch setup dialog (see BaseEngine.configure_launch)."""
+    option = f"<tt>{GLib.markup_escape_text(setup.option)}</tt>"
+    if setup.automatic:
+        body = (
+            f"{fw} is installed. LSMM has set the game's "
+            "<b>Steam Launch Options</b> for you:\n\n"
+            f"{option}\n\nYour other launch options were kept."
+        )
+        if setup.steam_running:
+            body += (
+                "\n\n<b>Steam is running.</b> Steam may overwrite this change when "
+                "it exits. If mods do not load, close Steam completely and open "
+                "this dialog again."
+            )
+        return body
+    body = (
+        f"{fw} is installed. To activate mods, set this as your "
+        "<b>Steam Launch Option</b> "
+        "(right-click game → Properties → General):\n\n"
+        f"{option}"
+    )
+    if setup.problem:
+        body += (
+            "\n\nLSMM could not set it automatically: "
+            f"{GLib.markup_escape_text(setup.problem)}"
+        )
+    return body
+
+
 def show_bepinex_launch_dialog(win):
     try:
-        launch_option = win.engine.setup_launch()
+        setup = win.engine.configure_launch()
     except RuntimeError as e:
         win._toast(str(e))
         return
 
-    copied = False
-    try:
-        win.get_display().get_clipboard().set(launch_option)
-        copied = True
-    except Exception:
-        pass
-
     fw = getattr(win.engine, "framework_name", "BepInEx")
-    clipboard_note = "\nCopied to clipboard." if copied else ""
-    dialog = Adw.MessageDialog(
-        transient_for=win,
-        heading=f"{fw} Launch Setup",
-        body=(
-            f"{fw} is installed. To activate mods, set this as your "
-            "<b>Steam Launch Option</b> "
-            "(right-click game → Properties → General):\n\n"
-            f"<tt>{GLib.markup_escape_text(launch_option)}</tt>"
-            f"{clipboard_note}\n\n"
-            "Or use the <b>Launch</b> button in this app to launch directly."
-        ),
-    )
+    body = launch_dialog_body(fw, setup)
+    if not setup.automatic:
+        copied = False
+        try:
+            win.get_display().get_clipboard().set(setup.option)
+            copied = True
+        except Exception:
+            pass
+        if copied:
+            body += "\nCopied to clipboard."
+        body += "\n\nOr use the <b>Launch</b> button in this app to launch directly."
+    dialog = Adw.MessageDialog(transient_for=win, heading=f"{fw} Launch Setup", body=body)
     dialog.set_body_use_markup(True)
     dialog.add_response("ok", "OK")
     dialog.present()

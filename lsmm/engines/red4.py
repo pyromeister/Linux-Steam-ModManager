@@ -10,7 +10,6 @@ import filecmp
 import json
 import logging
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -24,11 +23,10 @@ from lsmm.core import installer as installer_core
 from lsmm.core import limits, net
 
 from lsmm.core.config import (
-    _patch_launch_option,
     find_library_for_app,
     get_path_overrides,
-    get_steam_root,
 )
+from lsmm.core.steam_launch import merge_wine_dll_overrides  # noqa: F401 - re-exported
 from lsmm.core.installer import (
     ArchiveVariantsError,
     ConflictError,
@@ -57,7 +55,6 @@ logger = logging.getLogger(__name__)
 RED4EXT_API = "https://api.github.com/repos/{repo}/releases/latest"
 USER_AGENT = "linux-mod-manager/1.0"
 _CANONICAL_ROOTS = {"archive", "bin", "engine", "mods", "r6", "red4ext", "tools"}
-_OVERRIDE_RE = re.compile(r'WINEDLLOVERRIDES=(?P<quote>["\']?)(?P<value>[^"\'\s]*)(?P=quote)')
 MAX_RELEASE_METADATA = 2 * 1024 * 1024
 # Conflict owner for a game file no installed mod claims.
 UNMANAGED_OWNER = "<unmanaged>"
@@ -65,54 +62,6 @@ MAX_FRAMEWORK_DOWNLOAD = 256 * 1024 * 1024
 MAX_FRAMEWORK_MEMBERS = 10_000
 MAX_FRAMEWORK_MEMBER_SIZE = 512 * 1024 * 1024
 MAX_FRAMEWORK_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
-
-
-def merge_wine_dll_overrides(options: str, dlls: tuple[str, ...]) -> str:
-    """Merge native,builtin DLL overrides into Steam options without losing them."""
-    options = options.strip()
-    match = _OVERRIDE_RE.search(options)
-    entries: list[str] = []
-    if match:
-        entries = [item for item in match.group("value").split(";") if item]
-    names = {item.split("=", 1)[0].lower() for item in entries}
-    for dll in dlls:
-        if dll.lower() not in names:
-            entries.append(f"{dll}=n,b")
-    assignment = f'WINEDLLOVERRIDES="{";".join(entries)}"'
-    if match:
-        return options[:match.start()] + assignment + options[match.end():]
-    if not options:
-        return f"{assignment} %command%"
-    command_at = options.find("%command%")
-    if command_at >= 0:
-        return f"{options[:command_at]}{assignment} {options[command_at:]}".strip()
-    return f"{assignment} {options}"
-
-
-def _launch_option_from_vdf(content: str, app_id: str) -> str:
-    """Read an app's LaunchOptions from the small VDF subset LSMM writes."""
-    lines = content.splitlines()
-    in_app = False
-    depth = 0
-    for line in lines:
-        stripped = line.strip()
-        if not in_app and stripped == f'"{app_id}"':
-            in_app = True
-            continue
-        if not in_app:
-            continue
-        if stripped == "{":
-            depth += 1
-            continue
-        if stripped == "}":
-            depth -= 1
-            if depth <= 0:
-                break
-        if depth and '"LaunchOptions"' in stripped:
-            match = re.match(r'^"LaunchOptions"\s+"(.*)"$', stripped)
-            if match:
-                return match.group(1).replace(r'\"', '"').replace(r'\\', '\\')
-    return ""
 
 
 class _ClaimsIndex:
@@ -180,6 +129,7 @@ class RED4Engine(BaseEngine):
     has_framework_setup = True
     supports_staging = True
     framework_name = "RED4ext"
+    wine_dll_overrides = ("version", "winmm")
 
     @property
     def game_slug(self) -> str:
@@ -232,33 +182,7 @@ class RED4Engine(BaseEngine):
         """Automatically merge RED4ext's version/winmm overrides into Steam."""
         if not self.is_framework_installed():
             raise RuntimeError("RED4ext is not installed — install it first")
-        steam_root = get_steam_root()
-        if steam_root is None:
-            raise RuntimeError("Steam root was not found; cannot configure RED4ext DLL overrides")
-        app_id = str(self.profile["steam_app_id"])
-        userdata = steam_root / "userdata"
-        merged_options = []
-        if userdata.exists():
-            for localconfig in userdata.glob("*/config/localconfig.vdf"):
-                try:
-                    content = localconfig.read_text(encoding="utf-8", errors="replace")
-                    if f'"{app_id}"' not in content:
-                        continue
-                    existing = _launch_option_from_vdf(content, app_id)
-                    merged = merge_wine_dll_overrides(existing, ("version", "winmm"))
-                    # KeyValues requires embedded quotes/backslashes to be escaped.
-                    vdf_value = merged.replace("\\", "\\\\").replace('"', r'\"')
-                    patched = _patch_launch_option(content, app_id, vdf_value)
-                    if patched != content:
-                        localconfig.write_text(patched, encoding="utf-8")
-                    merged_options.append(merged)
-                except OSError:
-                    logger.warning("Could not update Steam launch options in %s", localconfig)
-        if not merged_options:
-            raise RuntimeError(
-                "No Steam localconfig.vdf was updated; start Steam once and retry"
-            )
-        return merged_options[0]
+        return self.apply_wine_dll_overrides().options[0]
 
     @staticmethod
     def _read_limited(response, limit: int, label: str) -> bytes:
@@ -1306,6 +1230,12 @@ class RED4Engine(BaseEngine):
         return failures
 
     def uninstall(self, mod_name: str) -> None:
+        self._uninstall_mod(mod_name)
+        if mod_name in (self.framework_name,) and not self.is_framework_installed():
+            # The proxy DLL is gone: its override would only confuse Wine (#34).
+            self.remove_wine_dll_overrides()
+
+    def _uninstall_mod(self, mod_name: str) -> None:
         entry = load_manifest(self.game_slug).get(mod_name)
         if not entry:
             logger.warning("Not installed: %s", mod_name)
