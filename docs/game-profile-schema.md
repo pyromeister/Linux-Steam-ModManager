@@ -80,15 +80,23 @@ Required when `"engine": "modfolder"`.
 
 ```json
 "modfolder": {
-  "mods_dir": "Mods",
-  "proton_documents": false
+  "mods_dir": "Mods"
+}
+```
+
+Games that read mods from the Windows *Documents* folder inside their Proton
+prefix (inZOI) use `proton_documents` instead:
+
+```json
+"modfolder": {
+  "proton_documents": "inZOI/Mods"
 }
 ```
 
 | Field | Description |
 |-------|-------------|
-| `mods_dir` | Subdirectory inside the game folder where mods are placed |
-| `proton_documents` | Resolve `mods_dir` below the game's Proton Documents directory instead of the game root |
+| `mods_dir` | Subdirectory inside the game folder where mods are placed (default `Mods`) |
+| `proton_documents` | Path below `drive_c/users/steamuser/Documents` in the game's Proton prefix; when set, it replaces `mods_dir` |
 
 ## SMAPI options
 
