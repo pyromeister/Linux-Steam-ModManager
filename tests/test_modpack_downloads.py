@@ -50,7 +50,7 @@ def fake_nexus(monkeypatch, tmp_path, glib):
         calls["link"].append(dict(nxm))
         return f"https://cdn.example/mod-{nxm['mod_id']}.zip"
 
-    def download_file(url, dest, on_progress=None, expected_md5=None):
+    def download_file(url, dest, on_progress=None, expected_md5=None, cancel=None):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"x")
 

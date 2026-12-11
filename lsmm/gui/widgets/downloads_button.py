@@ -2,7 +2,8 @@
 
 Downloads and installs used to be visible only in the status line and the
 Activity tab. The button shows the same facts in a popover, anywhere in
-the app. It only reads state; it starts no download and opens no URL.
+the app. It starts no download and opens no URL; it can only stop
+things: cancel the running download and drop the waiting ones.
 """
 
 import gi
@@ -10,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
+from lsmm.core import cancel
 from lsmm.core.activity import ACTIVITY, ERROR, WARNING
 
 # Activity entries the popover lists (newest first)
@@ -30,6 +32,11 @@ def _pending() -> int:
 def _clear_queue() -> int:
     from lsmm.gui.handlers import nxm
     return nxm.clear_queue()
+
+
+def _cancel_current() -> bool:
+    from lsmm.gui.handlers import nxm
+    return nxm.cancel_current()
 
 
 def button_text(waiting: int) -> str:
@@ -70,8 +77,19 @@ class DownloadsButton(Gtk.MenuButton):
         self._now_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         box.append(self._now_label)
 
+        progress_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._progress = Gtk.ProgressBar()
-        box.append(self._progress)
+        self._progress.set_hexpand(True)
+        self._progress.set_valign(Gtk.Align.CENTER)
+        progress_box.append(self._progress)
+        self._cancel_btn = Gtk.Button(label="Cancel")
+        self._cancel_btn.add_css_class("destructive-action")
+        self._cancel_btn.set_tooltip_text(
+            "Stop the running download and delete the partial file. "
+            "Waiting downloads go on; an install that already started finishes.")
+        self._cancel_btn.connect("clicked", self._on_cancel)
+        progress_box.append(self._cancel_btn)
+        box.append(progress_box)
 
         queue_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._queue_label = Gtk.Label()
@@ -114,8 +132,13 @@ class DownloadsButton(Gtk.MenuButton):
         def on_entry(_entry):
             GLib.idle_add(self._refresh_once)
 
+        def on_cancel_state():
+            GLib.idle_add(self._refresh_once)
+
         ACTIVITY.subscribe(on_entry)
+        cancel.add_listener(on_cancel_state)
         self.connect("destroy", lambda *_: ACTIVITY.unsubscribe(on_entry))
+        self.connect("destroy", lambda *_: cancel.remove_listener(on_cancel_state))
         self.refresh()
 
     # ── State ────────────────────────────────────────────────────────────────
@@ -148,6 +171,7 @@ class DownloadsButton(Gtk.MenuButton):
             self._now_label.remove_css_class("dim-label")
         self._progress.set_visible(self._win.progress_bar.get_visible())
         self._sync_progress()
+        self._cancel_btn.set_visible(cancel.active())
 
         self._queue_label.set_label(f"{waiting} waiting" if waiting else "")
         self._queue_box.set_visible(waiting > 0)
@@ -176,6 +200,11 @@ class DownloadsButton(Gtk.MenuButton):
         self._recent_empty.set_visible(not entries)
 
     # ── Actions ──────────────────────────────────────────────────────────────
+
+    def _on_cancel(self, _btn) -> None:
+        # The download stops at its next chunk; it reports itself (toast + Activity).
+        _cancel_current()
+        self.refresh()
 
     def _on_clear(self, _btn) -> None:
         dropped = _clear_queue()

@@ -6,7 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import GLib
 
-from lsmm.core.activity import ACTIVITY, OK
+from lsmm.core.activity import ACTIVITY, OK, WARNING
 from lsmm.core.config import ARCHIVES_DIR, get_nexus_api_key
 
 log = logging.getLogger(__name__)
@@ -140,15 +140,27 @@ def update_all_async(window, updates: list):
     from lsmm.core import nexus
     from lsmm.core.nexus import get_download_link, download_file, nxm_archive_filename
 
+    from lsmm.core import cancel as _cancel
+
     api_key = get_nexus_api_key()
     updates = list(updates)
+    # Cancel stops the running download and skips the mods after it; a mod
+    # that is already being replaced finishes first.
+    token = _cancel.register(_cancel.CancelToken("Update"))
 
     def run():
+        try:
+            _run()
+        finally:
+            _cancel.unregister(token)
+
+    def _run():
         from lsmm.gui.handlers.install import replace_mod, report_failure
 
         browser_mods = []
         updated = 0
         failed = 0
+        cancelled = False
         try:
             premium = nexus.is_premium(api_key)
         except Exception:
@@ -161,7 +173,9 @@ def update_all_async(window, updates: list):
                 browser_mods.append(row)
                 continue
             nxm = {"game_domain": game_domain, "mod_id": mod_id, "file_id": new_file_id}
+            dest = None
             try:
+                token.check()
                 GLib.idle_add(window.status_label.set_text,
                               update_status(index, total, mod_name))
                 dl_url = get_download_link(nxm, api_key)
@@ -174,7 +188,8 @@ def update_all_async(window, updates: list):
                         GLib.idle_add(window._progress_set, downloaded / total_bytes)
 
                 GLib.idle_add(window._progress_set, 0.0)
-                download_file(dl_url, dest, on_progress=on_progress)
+                download_file(dl_url, dest, on_progress=on_progress, cancel=token)
+                token.check()
                 dest = ensure_archive_suffix(dest)
                 GLib.idle_add(window._progress_start_pulse)
                 nexus_meta = dict(nxm)
@@ -187,6 +202,15 @@ def update_all_async(window, updates: list):
                 ACTIVITY.add("Update", mod_name, OK, f"Updated to {new_ver}",
                              game=window._game_slug)
                 updated += 1
+            except _cancel.DownloadCancelled:
+                if dest is not None:
+                    dest.unlink(missing_ok=True)
+                cancelled = True
+                skipped = total - index + 1
+                ACTIVITY.add("Update", mod_name, WARNING,
+                             f"Cancelled ({skipped} mod{'s' if skipped != 1 else ''} not updated)",
+                             game=window._game_slug)
+                break
             except Exception as e:
                 if "403" in str(e):
                     browser_mods.append(row)
@@ -198,7 +222,9 @@ def update_all_async(window, updates: list):
         GLib.idle_add(window._progress_done)
         GLib.idle_add(window.status_label.set_text, "Ready")
         GLib.idle_add(window._refresh_all)
-        if browser_mods:
+        if cancelled:
+            GLib.idle_add(window._toast, f"Update cancelled — {updated} mod{'s' if updated != 1 else ''} updated")
+        elif browser_mods:
             _idle_once(start_browser_updates, window, browser_mods, api_key)
         else:
             GLib.idle_add(window._toast, update_summary(updated, failed))

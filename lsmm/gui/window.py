@@ -34,7 +34,7 @@ from lsmm.gui.handlers.selection import (
     confirm_uninstall_selected, disable_selected, mods_label,
 )
 from lsmm.gui.handlers.updates import _idle_once
-from lsmm.core import mod_age, steam_art
+from lsmm.core import cancel, mod_age, steam_art
 from lsmm.core.conflicts import conflict_text, conflict_tooltip
 from lsmm.gui.widgets.activity_panel import build_activity_tab
 from lsmm.gui.handlers.install import install_batch, do_uninstall
@@ -253,7 +253,19 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.status_label.set_margin_end(12)
         self.status_label.set_margin_top(4)
         self.status_label.set_xalign(0)
-        status_bar.append(self.status_label)
+        self.status_label.set_hexpand(True)
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        status_row.append(self.status_label)
+        # Stops the running download (core.cancel); hidden when nothing can be cancelled
+        self.cancel_download_btn = Gtk.Button(label="Cancel")
+        self.cancel_download_btn.add_css_class("flat")
+        self.cancel_download_btn.set_margin_end(8)
+        self.cancel_download_btn.set_margin_top(2)
+        self.cancel_download_btn.set_tooltip_text("Stop the running download")
+        self.cancel_download_btn.set_visible(False)
+        self.cancel_download_btn.connect("clicked", lambda *_: self._cancel_download())
+        status_row.append(self.cancel_download_btn)
+        status_bar.append(status_row)
 
         self.progress_bar = Gtk.ProgressBar()
         self.progress_bar.set_margin_start(12)
@@ -270,6 +282,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
         self.status_label.connect("notify::label", lambda *_: self._update_status_visibility())
         self.progress_bar.connect("notify::visible", lambda *_: self._update_status_visibility())
         self._pulse_source_id: int | None = None
+        cancel.add_listener(lambda: GLib.idle_add(self._sync_cancel_button))
 
         # Downloads button next to Add Mod: needs the status line built above
         self.downloads_btn = DownloadsButton(self)
@@ -282,6 +295,15 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
         # Populate profiles tab initial state
         refresh_profiles_tab(self)
+
+    def _sync_cancel_button(self) -> bool:
+        self.cancel_download_btn.set_visible(cancel.active())
+        return GLib.SOURCE_REMOVE
+
+    def _cancel_download(self) -> None:
+        from lsmm.gui.handlers import nxm
+        nxm.cancel_current()
+        self._sync_cancel_button()
 
     def _update_status_visibility(self) -> None:
         busy = self.status_label.get_label() not in ("", "Ready") or self.progress_bar.get_visible()
