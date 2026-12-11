@@ -21,6 +21,7 @@ from pathlib import Path
 
 from lsmm.core import installer as installer_core
 from lsmm.core import limits, net
+from lsmm.core import staging as staging_core
 
 from lsmm.core.config import (
     find_library_for_app,
@@ -41,11 +42,9 @@ from lsmm.core.installer import (
     VariantNotFoundError,
 )
 from lsmm.core.staging import (
-    deploy_mod,
     get_mod_staging_dir,
     is_staged,
     scan_staged,
-    undeploy_mod,
 )
 from lsmm.engines.base import BaseEngine
 
@@ -61,6 +60,144 @@ MAX_FRAMEWORK_DOWNLOAD = 256 * 1024 * 1024
 MAX_FRAMEWORK_MEMBERS = 10_000
 MAX_FRAMEWORK_MEMBER_SIZE = 512 * 1024 * 1024
 MAX_FRAMEWORK_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
+
+
+CET_MODS_DIR = Path("bin/x64/plugins/cyber_engine_tweaks/mods")
+_CET_MODS_PARTS = tuple(part.casefold() for part in CET_MODS_DIR.parts)
+
+
+def cet_data_dir(game_slug: str) -> Path:
+    """Where the runtime files of removed CET mods are kept (by mod folder).
+
+    Cyber Engine Tweaks writes files into each mod's folder while the game
+    runs (db.sqlite3, <mod>.log, settings JSON). They are no part of the
+    mod archive, so undeploying the mod's own files left the folder behind,
+    and CET then reported the mod as broken ("init.lua missing") at every
+    start. The files are moved here instead, and put back when a mod with
+    that folder is deployed again, so its settings survive an update.
+    """
+    return staging_core.STAGING_ROOT.parent / "mod-data" / game_slug / "cet"
+
+
+def _owned_cet_dirs(files: list[Path]) -> list[Path]:
+    """CET mod folders (game relative) for which ``files`` ship init.lua."""
+    depth = len(_CET_MODS_PARTS)
+    owned = []
+    for relative in files:
+        parts = relative.parts
+        if (
+            len(parts) == depth + 2
+            and parts[-1].casefold() == "init.lua"
+            and tuple(part.casefold() for part in parts[:depth]) == _CET_MODS_PARTS
+        ):
+            owned.append(Path(*parts[:-1]))
+    return owned
+
+
+def _staged_by_other_mod(game_slug: str, mod_name: str, relative: Path) -> bool:
+    """True if a staged mod other than ``mod_name`` ships files under ``relative``."""
+    try:
+        entries = list(os.scandir(staging_core.get_staging_dir(game_slug)))
+    except OSError:
+        return False
+    for entry in entries:
+        # Hidden names are transaction folders of an install or uninstall.
+        if entry.name == mod_name or entry.name.startswith("."):
+            continue
+        if os.path.isdir(os.path.join(entry.path, relative)):
+            return True
+    return False
+
+
+def _has_init_lua(folder: Path) -> bool:
+    try:
+        return any(
+            entry.name.casefold() == "init.lua" for entry in os.scandir(folder)
+        )
+    except OSError:
+        return False
+
+
+def _park_cet_folder(game_slug: str, folder: Path) -> int:
+    """Move every file left in a CET mod folder to the data store, drop the folder."""
+    store = cet_data_dir(game_slug) / folder.name
+    moved = 0
+    for item in sorted(folder.rglob("*")):
+        if item.is_dir() and not item.is_symlink():
+            continue
+        target = store / item.relative_to(folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        shutil.move(str(item), str(target))
+        moved += 1
+    for item in sorted(folder.rglob("*"), reverse=True):
+        if item.is_dir() and not item.is_symlink():
+            item.rmdir()
+    folder.rmdir()
+    if moved:
+        logger.info("Moved %d CET runtime file(s) of %s to %s", moved, folder.name, store)
+    return moved
+
+
+def _park_cet_runtime_files(game_slug: str, mod_name: str, dest_root: Path) -> None:
+    """After an undeploy: clear CET folders the mod owned of runtime leftovers.
+
+    Only a folder the mod ships init.lua for, that no other staged mod ships
+    files into, and that has no init.lua left (nothing else provides a CET
+    mod there) is cleared.
+    """
+    files, _ = scan_staged(game_slug, mod_name)
+    for relative in _owned_cet_dirs(files):
+        folder = dest_root / relative
+        if folder.is_symlink() or not folder.is_dir() or _has_init_lua(folder):
+            continue
+        if _staged_by_other_mod(game_slug, mod_name, relative):
+            continue
+        try:
+            _park_cet_folder(game_slug, folder)
+        except OSError:
+            logger.warning("Could not clear CET mod folder %s", folder, exc_info=True)
+
+
+def _restore_cet_runtime_files(game_slug: str, mod_name: str, dest_root: Path) -> None:
+    """After a deploy: put back kept runtime files the mod's files do not replace."""
+    files, _ = scan_staged(game_slug, mod_name)
+    for relative in _owned_cet_dirs(files):
+        store = cet_data_dir(game_slug) / relative.name
+        if not store.is_dir():
+            continue
+        folder = dest_root / relative
+        kept = 0
+        try:
+            for item in sorted(store.rglob("*")):
+                if item.is_dir() and not item.is_symlink():
+                    continue
+                target = folder / item.relative_to(store)
+                if target.exists() or target.is_symlink():
+                    # A file the mod ships now: the deployed one stays so the
+                    # mod counts as active; the old copy waits in the store.
+                    kept += 1
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(item), str(target))
+            if not kept:
+                shutil.rmtree(store)
+        except OSError:
+            logger.warning("Could not restore CET runtime files of %s", folder, exc_info=True)
+
+
+def deploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> list[Path]:
+    """staging.deploy_mod, then put back the CET runtime files kept for the mod."""
+    deployed = staging_core.deploy_mod(game_slug, mod_name, dest_root)
+    _restore_cet_runtime_files(game_slug, mod_name, dest_root)
+    return deployed
+
+
+def undeploy_mod(game_slug: str, mod_name: str, dest_root: Path) -> None:
+    """staging.undeploy_mod, then move CET runtime leftovers out of the game."""
+    staging_core.undeploy_mod(game_slug, mod_name, dest_root)
+    _park_cet_runtime_files(game_slug, mod_name, dest_root)
 
 
 def _plainly_deployed(destination: str, staged: str) -> bool:
@@ -1171,6 +1308,7 @@ class RED4Engine(BaseEngine):
                     deploy_mod(game_slug, mod_name, self.game_root)
                 self._recompile_after_rollback(error)
                 raise
+        self.clean_cet_leftovers()
 
     def set_mods_active(
         self, mod_names: list[str], active: bool, on_progress=None,
@@ -1234,6 +1372,8 @@ class RED4Engine(BaseEngine):
                 continue
             if entry.get("redmod") and was_active != active:
                 changed_redmods.append((name, was_active))
+        if any(not active for _, active in items):
+            self.clean_cet_leftovers()
         if on_progress and items:
             on_progress(total, total)
         if changed_redmods:
@@ -1257,8 +1397,40 @@ class RED4Engine(BaseEngine):
                     failures[name] = reported
         return failures
 
+    def clean_cet_leftovers(self) -> list[str]:
+        """Clear CET mod folders that hold no Lua code and belong to no mod.
+
+        Uninstalls before this fix left such folders (CET's own runtime
+        files only) behind, and CET reports each as a broken mod. Their
+        files go to the data store like those of a mod removed now.
+        Returns the names of the folders cleared.
+        """
+        game_slug = self.profile.get("slug", "cyberpunk_2077")
+        mods_dir = self.game_root / CET_MODS_DIR
+        try:
+            folders = [Path(entry.path) for entry in os.scandir(mods_dir)
+                       if entry.is_dir(follow_symlinks=False)]
+        except OSError:
+            return []
+        cleared = []
+        for folder in sorted(folders):
+            if _has_init_lua(folder):
+                continue
+            try:
+                if any(item.suffix.casefold() == ".lua" for item in folder.rglob("*")):
+                    continue
+                if _staged_by_other_mod(game_slug, "", CET_MODS_DIR / folder.name):
+                    continue
+                _park_cet_folder(game_slug, folder)
+            except OSError:
+                logger.warning("Could not clear CET mod folder %s", folder, exc_info=True)
+                continue
+            cleared.append(folder.name)
+        return cleared
+
     def uninstall(self, mod_name: str) -> None:
         self._uninstall_mod(mod_name)
+        self.clean_cet_leftovers()
         if mod_name in (self.framework_name,) and not self.is_framework_installed():
             # The proxy DLL is gone: its override would only confuse Wine (#34).
             self.remove_wine_dll_overrides()

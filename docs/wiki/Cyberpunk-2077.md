@@ -44,6 +44,10 @@ If you installed mods with LSMM before version 1.0, they may still be symlinks. 
 
 If a mod would overwrite a file that no installed mod owns (for example something you copied in by hand), LSMM asks first, backs the file up, and puts it back when you uninstall the mod.
 
+### CET settings and data of removed mods
+
+While the game runs, Cyber Engine Tweaks writes files into each mod's folder (`db.sqlite3`, a log, settings JSON). When you disable or uninstall a CET mod, LSMM moves these files to `~/.local/share/lsmm/mod-data/cyberpunk_2077/cet/<folder>/` and removes the folder, so CET no longer reports the mod as broken. When the mod is enabled or installed again (also on an update), the files are put back and its settings return. Folders left behind by older LSMM versions (no Lua files, no owning mod) are cleared the same way the next time you disable or uninstall a mod.
+
 ## Troubleshooting
 
 - **The game hangs on start, Steam shows “Running”.** Disable recently added RED4ext plugins one by one. Release candidates of some plugins (for example `audioware 1.10.1-rc.0`) are known to deadlock the start under Proton 9; use a stable release.
