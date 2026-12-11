@@ -53,7 +53,7 @@ def flow(monkeypatch, tmp_path):
         return [{"file_id": 120000, "file_name": "Some Mod-1915-1-2.zip", "md5": None,
                  "version": "1.2", "size_kb": 3}]
 
-    def download_file(url, dest, on_progress=None, expected_md5=None):
+    def download_file(url, dest, on_progress=None, expected_md5=None, cancel=None):
         calls["download"].append((url, dest))
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(zip_bytes())
@@ -176,7 +176,7 @@ def test_conflict_confirmed_forces_install(flow, window, monkeypatch):
 
 
 def test_download_that_is_not_an_archive_is_reported(flow, window, monkeypatch):
-    def html_download(url, dest, on_progress=None, expected_md5=None):
+    def html_download(url, dest, on_progress=None, expected_md5=None, cancel=None):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text("<html>Please log in</html>")
     monkeypatch.setattr(nexus, "download_file", html_download)

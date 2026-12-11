@@ -439,10 +439,12 @@ def fetch_collection_graphql(slug: str, api_key: str) -> dict | None:
 
 
 def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | None = None,
-                  max_bytes: int = MAX_MOD_DOWNLOAD) -> None:
+                  max_bytes: int = MAX_MOD_DOWNLOAD, cancel=None) -> None:
     """
     Download URL to dest. Calls on_progress(downloaded_bytes, total_bytes) if given.
     Raises LimitExceededError (and removes the partial file) above max_bytes.
+    With ``cancel`` (core.cancel.CancelToken) it raises DownloadCancelled once
+    the token is cancelled, and removes the partial file as well.
     """
     parsed = urllib.parse.urlsplit(url)
     safe_url = urllib.parse.urlunsplit(
@@ -455,7 +457,7 @@ def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | No
         with net.urlopen(req, timeout=net.DEFAULT_TIMEOUT) as resp, dest.open("wb") as f:
             net.stream_to_file(
                 resp, f, max_bytes=max_bytes, on_progress=on_progress,
-                on_chunk=hasher.update if hasher else None,
+                on_chunk=hasher.update if hasher else None, cancel=cancel,
             )
     except BaseException:
         dest.unlink(missing_ok=True)

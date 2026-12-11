@@ -87,12 +87,14 @@ def request(
 
 
 def stream_to_file(resp, fileobj, *, max_bytes: int, on_progress=None, on_chunk=None,
-                   chunk_size: int = 65536) -> int:
+                   chunk_size: int = 65536, cancel=None) -> int:
     """Copy an HTTP response body into fileobj, enforcing max_bytes.
 
     Rejects up front when Content-Length is larger than max_bytes and aborts
     mid-stream once more than max_bytes arrive (the header can be missing or
-    wrong). The caller is responsible for deleting the partial file.
+    wrong). With ``cancel`` (a core.cancel.CancelToken) it stops between
+    chunks once the token is cancelled and raises DownloadCancelled.
+    The caller is responsible for deleting the partial file.
     Returns the number of bytes written.
     """
     total = int(resp.headers.get("Content-Length", 0) or 0)
@@ -102,6 +104,8 @@ def stream_to_file(resp, fileobj, *, max_bytes: int, on_progress=None, on_chunk=
         )
     downloaded = 0
     while True:
+        if cancel is not None:
+            cancel.check()
         chunk = resp.read(chunk_size)
         if not chunk:
             break

@@ -4,6 +4,10 @@ Every download goes through one queue. A single worker takes the jobs in
 order, so several quick clicks on "Mod Manager Download" (or a whole
 collection) never install in parallel and never ask two conflict questions
 at once.
+
+The running download can be cancelled (core.cancel): the transfer stops,
+the partial archive is removed and the worker goes on with the next job.
+An install that has already started is never interrupted.
 """
 import logging
 import shutil
@@ -11,6 +15,7 @@ import threading
 import time
 from collections import deque
 
+from lsmm.core import cancel as _cancel
 from lsmm.core.activity import ACTIVITY, ERROR, OK, WARNING
 from lsmm.core.config import ARCHIVES_DIR
 from lsmm.core.fomod import detect_fomod
@@ -31,7 +36,9 @@ _LOCK = threading.Lock()
 _running = False
 # Called as listener(window, nxm, ok) after every job, on the worker thread.
 _LISTENERS: list = []
-_sleep = time.sleep
+# Waits between rate-limit retries; None waits on the job's cancel token,
+# so a cancel ends the wait at once. Tests replace it.
+_sleep = None
 # (game_domain, mod_id) -> installed mod name, for updates downloaded through
 # the browser: such a download replaces the mod instead of installing a copy.
 _UPDATE_TARGETS: dict = {}
@@ -147,8 +154,28 @@ def _drain() -> None:
 
 # ── One job ──────────────────────────────────────────────────────────────────
 
-def _download_link(nxm: dict, api_key: str) -> str:
+def cancel_current() -> bool:
+    """Stop the running download (the queue goes on). True if one was running."""
+    return _cancel.cancel_active() > 0
+
+
+def cancel_all() -> tuple[bool, int]:
+    """Drop the waiting downloads and stop the running one."""
+    dropped = clear_queue()
+    return cancel_current(), dropped
+
+
+def _wait(token, seconds: float) -> None:
+    if _sleep is not None:
+        _sleep(seconds)
+    else:
+        token.wait(seconds)
+    token.check()
+
+
+def _download_link(nxm: dict, api_key: str, token=None) -> str:
     from lsmm.core import nexus
+    token = token or _cancel.CancelToken()
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         try:
             return nexus.get_download_link(nxm, api_key)
@@ -157,12 +184,20 @@ def _download_link(nxm: dict, api_key: str) -> str:
                 raise
             wait = min(e.retry_after or RATE_LIMIT_DEFAULT_WAIT, RATE_LIMIT_MAX_WAIT)
             logger.warning("Nexus rate limit, waiting %.0fs before retry", wait)
-            _sleep(wait)
+            _wait(token, wait)
     raise AssertionError("unreachable")
 
 
 def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> bool:
     """Download one Nexus file (or take ``local_path``) and install it. True on success."""
+    token = _cancel.register(_cancel.CancelToken(_target(nxm)))
+    try:
+        return _run_job(window, nxm, api_key, local_path, token)
+    finally:
+        _cancel.unregister(token)
+
+
+def _run_job(window, nxm: dict, api_key: str, local_path, token) -> bool:
     from lsmm.core import nexus
     GLib = _glib()
     waiting = pending()
@@ -175,13 +210,14 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
         GLib.idle_add(window._progress_done)
         idle_status("Ready")
 
+    dest = None
     try:
         dl_url = None
         if local_path is None:
             idle_status(f"Getting download link from Nexus...{more}")
             try:
-                dl_url = _download_link(nxm, api_key)
-            except NxmExpiredError:
+                dl_url = _download_link(nxm, api_key, token)
+            except (NxmExpiredError, _cancel.DownloadCancelled):
                 raise
             except Exception as link_err:
                 finish()
@@ -196,6 +232,7 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
         except Exception:
             expected_md5 = None
 
+        token.check()
         slug = window._game_slug or "unknown"
         if local_path is not None:
             dest = ARCHIVES_DIR / slug / local_path.name
@@ -212,7 +249,11 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
                 if total > 0:
                     GLib.idle_add(window._progress_set, downloaded / total)
 
-            nexus.download_file(dl_url, dest, on_progress=on_dl_progress, expected_md5=expected_md5)
+            nexus.download_file(dl_url, dest, on_progress=on_dl_progress,
+                                expected_md5=expected_md5, cancel=token)
+        # Last chance to cancel: from here on the mod goes into the game.
+        token.check()
+        _cancel.unregister(token)
         # The CDN URL does not always carry the archive's extension; pick
         # the format from the file content so extract() can handle it.
         dest = ensure_archive_suffix(dest)
@@ -279,6 +320,17 @@ def _download_and_install(window, nxm: dict, api_key: str, local_path=None) -> b
         GLib.idle_add(window._toast, f"Installed: {filename}")
         return True
 
+    except _cancel.DownloadCancelled:
+        logger.info("Download cancelled: %s", _target(nxm))
+        if dest is not None and dest.exists():
+            dest.unlink(missing_ok=True)
+        ACTIVITY.add("Download", dest.name if dest is not None else _target(nxm), WARNING,
+                     "Cancelled", game=window._game_slug)
+        finish()
+        waiting = pending()
+        GLib.idle_add(window._toast, "Download cancelled" + (
+            f" — {waiting} more waiting" if waiting else ""))
+        return False
     except NxmExpiredError:
         ACTIVITY.add("Download", _target(nxm), WARNING, "Download link expired",
                      game=window._game_slug)

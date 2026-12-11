@@ -110,6 +110,38 @@ def test_clear_queue_drops_waiting_downloads(main_window, monkeypatch):
         nxm.clear_queue()
 
 
+def test_cancel_buttons_follow_running_download(main_window):
+    from lsmm.core import cancel
+    win = main_window
+    btn = win.downloads_btn
+    assert not btn._cancel_btn.get_visible()
+    assert not win.cancel_download_btn.get_visible()
+    token = cancel.register(cancel.CancelToken("mod"))
+    try:
+        pump()
+        assert btn._cancel_btn.get_visible()
+        assert win.cancel_download_btn.get_visible()
+        btn._on_cancel(None)
+        pump()
+        assert token.cancelled
+        assert not btn._cancel_btn.get_visible()
+        assert not win.cancel_download_btn.get_visible()
+    finally:
+        cancel.unregister(token)
+
+
+def test_status_bar_cancel_stops_download(main_window):
+    from lsmm.core import cancel
+    token = cancel.register(cancel.CancelToken("mod"))
+    try:
+        pump()
+        main_window.cancel_download_btn.emit("clicked")
+        assert token.cancelled
+    finally:
+        cancel.unregister(token)
+        pump()
+
+
 def test_downloads_button_never_downloads_or_opens_urls(main_window, monkeypatch):
     """The popover only reads state: no enqueue, no browser, no network."""
     from lsmm.core import desktop
@@ -127,6 +159,7 @@ def test_downloads_button_never_downloads_or_opens_urls(main_window, monkeypatch
         pump()
         btn.refresh()
         btn._on_clear(None)
+        btn._on_cancel(None)
         btn.popdown()
         pump()
 

@@ -112,7 +112,7 @@ def update_env(monkeypatch, tmp_path):
     monkeypatch.setattr(updates, "get_nexus_api_key", lambda: "key")
     monkeypatch.setattr(nexus, "get_download_link", lambda nxm, key: "https://cdn/x.zip")
     monkeypatch.setattr(nexus, "nxm_archive_filename", lambda url, nxm: f"mod-{nxm['file_id']}.zip")
-    monkeypatch.setattr(nexus, "download_file", lambda url, dest, on_progress=None: None)
+    monkeypatch.setattr(nexus, "download_file", lambda url, dest, on_progress=None, **_k: None)
     monkeypatch.setattr("lsmm.core.installer.ensure_archive_suffix", lambda p: p)
     monkeypatch.setattr(nexus, "is_premium", lambda key: True)
     replaced = []
@@ -150,6 +150,30 @@ def test_failed_update_is_reported_not_called_success(update_env, monkeypatch):
     assert win._toast.call_args.args[0] == "Updated 1/2 — 1 failed"
     entry = win._toast_details.call_args.args[1]
     assert (entry.action, entry.target, entry.status) == ("Update", "Bad", ERROR)
+
+
+def test_cancel_stops_update_all_and_skips_the_rest(update_env, monkeypatch, tmp_path):
+    from lsmm.core import cancel, nexus
+    win, replaced = update_env
+
+    def download_file(url, dest, on_progress=None, cancel=None, **_k):
+        if replaced:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"partial")
+            cancel.cancel()  # Cancel pressed while B downloads
+            dest.unlink()
+            cancel.check()
+
+    monkeypatch.setattr(nexus, "download_file", download_file)
+    updates.update_all_async(win, [_update("A", "2", 2), _update("B", "3", 3), _update("C", "4", 4)])
+    assert [r[0] for r in replaced] == ["A"]
+    assert win._toast.call_args.args[0] == "Update cancelled — 1 mod updated"
+    win._toast_details.assert_not_called()
+    entry = ACTIVITY.entries()[0]
+    assert (entry.action, entry.target, entry.status) == ("Update", "B", WARNING)
+    assert entry.message == "Cancelled (2 mods not updated)"
+    assert not cancel.active()
+    assert not list(tmp_path.rglob("mod-3.zip"))
 
 
 def test_update_summary_wording():
