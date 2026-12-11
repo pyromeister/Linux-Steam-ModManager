@@ -184,7 +184,7 @@ class BepInExEngine(BaseEngine):
             installed_files = [
                 safe_archive_member_path(self.game_root, m)
                 for m in members
-                if not m.endswith("/")  # skip directory entries
+                if not m.endswith(("/", "\\"))  # skip directory entries
             ]
             game_slug = self.profile.get("slug")
             record_install(

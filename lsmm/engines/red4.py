@@ -366,7 +366,7 @@ class RED4Engine(BaseEngine):
         actual_total = 0
         for member in members:
             target = safe_archive_member_path(destination, member.filename)
-            if member.is_dir():
+            if member.is_dir() or member.filename.endswith("\\"):
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
