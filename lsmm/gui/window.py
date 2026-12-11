@@ -762,6 +762,7 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 then(None)
             return
         self._refresh_mods(data)
+        self._warn_windows_paths(slug)
         if then is not None:
             listed = self._listed_mods
             then(listed[1] if listed[0] == slug else None)
@@ -1349,6 +1350,32 @@ class ModManagerWindow(Adw.ApplicationWindow):
                 GLib.idle_add(show_update_snooze_dialog, self, tag, url)
 
     # ── Utilities ─────────────────────────────────────────────────────────────
+
+    def _warn_windows_paths(self, slug) -> None:
+        """Once per game and session: name mods installed with Windows paths.
+
+        Older LSMM versions unpacked "bin\\x64\\foo.dll" from some zips as one
+        file in the wrong place; installing the mod again fixes it.
+        """
+        warned = self.__dict__.setdefault("_windows_path_warned", set())
+        if slug in warned:
+            return
+        warned.add(slug)
+        try:
+            from lsmm.core.installer import mods_with_windows_paths
+            names = mods_with_windows_paths(slug)
+        except Exception:  # noqa: BLE001 - only a hint, never block the list
+            log.debug("Windows path check failed", exc_info=True)
+            return
+        if not names:
+            return
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        log.warning("Mods installed with Windows paths, reinstall needed: %s", ", ".join(names))
+        toast = Adw.Toast(title=GLib.markup_escape_text(
+            f"Installed with broken Windows paths, please install again: {shown}"
+        ))
+        toast.set_timeout(0)
+        self.toast_overlay.add_toast(toast)
 
     def _toast(self, message: str):
         toast = Adw.Toast(title=GLib.markup_escape_text(message))

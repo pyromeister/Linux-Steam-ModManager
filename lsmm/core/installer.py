@@ -117,10 +117,24 @@ def ensure_archive_suffix(path: Path) -> Path:
     return target
 
 
+def normalize_member_name(name: str) -> str:
+    """Turn a Windows archive path ("bin\\x64\\foo.dll") into a POSIX one.
+
+    Archives packed on Windows by some tools store backslashes as the path
+    separator. Linux treats a backslash as an ordinary character, so without
+    this every such member would become one file literally named
+    "bin\\x64\\foo.dll" in the archive root instead of nested folders.
+    """
+    return name.replace("\\", "/")
+
+
 def safe_archive_member_path(dest: Path, member_name: str) -> Path:
-    """Return member path inside dest, or raise if it would escape dest."""
+    """Return member path inside dest, or raise if it would escape dest.
+
+    Backslashes count as separators, so "..\\..\\evil" is blocked too.
+    """
     dest = dest.resolve()
-    target = (dest / member_name).resolve()
+    target = (dest / normalize_member_name(member_name)).resolve()
     if not target.is_relative_to(dest):
         raise ValueError(f"Path traversal blocked: {member_name!r}")
     return target
@@ -176,6 +190,10 @@ def safe_extract_zip(z: zipfile.ZipFile, dest: Path) -> None:
     members = z.infolist()
     for member in members:
         safe_archive_member_path(dest, member.filename)
+        if "\\" in member.filename:
+            # zipfile only converts "/" on Linux; give it the real folders.
+            # Reading the data uses orig_filename, so renaming here is safe.
+            member.filename = normalize_member_name(member.filename)
     # zipfile never writes more than a member's declared file_size, so the
     # header sizes are a reliable budget.
     check_extraction_budget(dest, len(members), sum(m.file_size for m in members))
@@ -190,7 +208,69 @@ def _extract_7z(archive_path: Path, dest: Path) -> None:
             safe_archive_member_path(dest, entry.filename)
         total = sum(entry.uncompressed or 0 for entry in entries if not entry.is_directory)
         check_extraction_budget(dest, len(entries), total)
-        z.extractall(path=dest)
+        if not any("\\" in entry.filename for entry in entries):
+            z.extractall(path=dest)
+            return
+        # Windows paths left in the names: extract privately, turn them into
+        # folders there, then merge into dest (which may be the game folder).
+        dest.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".lsmm-7z-", dir=dest))
+        try:
+            z.extractall(path=staging)
+            repair_backslash_names(staging)
+            for child in list(staging.iterdir()):
+                _merge_move(child, dest / child.name)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def repair_backslash_names(root: Path) -> int:
+    """Split names like "bin\\x64\\foo.dll" under root into real folders.
+
+    Run on a private staging folder only, never on a game folder. A safety
+    net for 7z and rar (py7zr and unrar convert most Windows paths
+    themselves; zip members are renamed in safe_extract_zip). Returns how
+    many entries were moved. Raises ValueError for a name that would leave
+    root, such as "..\\..\\evil".
+    """
+    root_resolved = root.resolve()
+    # Deepest first, so a parent is never moved before its children.
+    broken = sorted(
+        (p for p in root.rglob("*") if "\\" in p.name),
+        key=lambda p: len(p.parts),
+        reverse=True,
+    )
+    moved = 0
+    for path in broken:
+        if not path.exists() and not path.is_symlink():
+            continue
+        parts = [part for part in path.name.split("\\") if part not in ("", ".")]
+        if ".." in parts:
+            raise ValueError(f"Path traversal blocked: {path.name!r}")
+        is_dir_marker = path.name.endswith("\\")
+        if not parts:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            continue
+        target = path.parent.joinpath(*parts)
+        if not target.resolve().is_relative_to(root_resolved):
+            raise ValueError(f"Path traversal blocked: {path.name!r}")
+        if (
+            is_dir_marker and path.is_file() and not path.is_symlink()
+            and path.stat().st_size == 0
+        ):
+            # A zip directory entry "folder\\" extracted as an empty file.
+            path.unlink()
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _merge_move(path, target)
+        moved += 1
+    if moved:
+        logger.info("Converted %d Windows-style archive path(s) to folders", moved)
+    return moved
 
 
 def _merge_move(src: Path, dst: Path) -> None:
@@ -231,6 +311,7 @@ def _extract_rar(archive_path: Path, dest: Path) -> None:
             err = result.stderr.decode(errors='replace') or result.stdout.decode(errors='replace')
             raise RuntimeError(f"unrar extraction failed: {err}")
         _check_extracted_tree(staging)
+        repair_backslash_names(staging)
         for child in list(staging.iterdir()):
             _merge_move(child, dest / child.name)
     finally:
@@ -610,6 +691,19 @@ def save_manifest(manifest: dict, game_slug: str | None) -> None:
     else:
         raw["games"].pop(game_slug, None)
     _write_raw(raw)
+
+
+def mods_with_windows_paths(game_slug: str | None) -> list[str]:
+    """Mods installed before Windows archive paths were converted.
+
+    Their files sit in the game as single files literally named like
+    "bin\\x64\\foo.dll". Installing the mod again puts them in real folders.
+    """
+    broken = []
+    for name, entry in load_manifest(game_slug).items():
+        if any("\\" in Path(f).name for f in entry.get("files", [])):
+            broken.append(name)
+    return sorted(broken, key=str.casefold)
 
 
 def record_install(

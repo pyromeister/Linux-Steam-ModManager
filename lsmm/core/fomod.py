@@ -47,7 +47,7 @@ class FomodConfig:
 
 def _find_config_member(names: list[str]) -> str | None:
     for n in names:
-        if n.lower() == "fomod/moduleconfig.xml":
+        if n.replace("\\", "/").lower() == "fomod/moduleconfig.xml":
             return n
     return None
 
@@ -58,8 +58,9 @@ def _parse_files(parent) -> list[tuple[str, str]]:
         return result
     for tag in ("file", "folder"):
         for el in parent.findall(tag):
-            src = el.get("source", "")
-            dst = el.get("destination", Path(src).name)
+            # FOMOD scripts are written on Windows: "textures\\foo.dds".
+            src = el.get("source", "").replace("\\", "/")
+            dst = el.get("destination", Path(src).name).replace("\\", "/")
             result.append((src, dst))
     return result
 
