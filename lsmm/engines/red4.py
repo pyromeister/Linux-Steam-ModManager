@@ -33,6 +33,7 @@ from lsmm.core.installer import (
     ConflictError,
     cache_archive,
     extract,
+    expand_fomod_files,
     load_manifest,
     record_install,
     remove_from_manifest,
@@ -849,7 +850,7 @@ class RED4Engine(BaseEngine):
         """Copy the files a FOMOD installer picked into ``selected``."""
         extracted_root = extracted.resolve()
         selected_root = selected.resolve()
-        for src_rel, dst_rel in fomod_files:
+        for src_rel, dst_rel in expand_fomod_files(extracted, fomod_files):
             src = (extracted / src_rel).resolve()
             if not src.is_relative_to(extracted_root):
                 raise ValueError(f"FOMOD path traversal blocked (src): {src_rel!r}")

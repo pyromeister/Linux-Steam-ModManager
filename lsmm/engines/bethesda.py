@@ -126,7 +126,8 @@ class BethesdaEngine(BaseEngine):
             if fomod_files is not None:
                 if not force:
                     conflicts = check_conflicts_fomod(
-                        fomod_files, self.paths.data_dir, load_manifest(self.game_slug), name
+                        fomod_files, self.paths.data_dir, load_manifest(self.game_slug), name,
+                        extracted=tmp,
                     )
                     if conflicts:
                         raise ConflictError(conflicts)

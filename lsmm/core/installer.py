@@ -768,6 +768,68 @@ def remove_from_manifest(mod_name: str, game_slug: str | None) -> dict:
     return {}
 
 
+def _find_case_insensitive(root: Path, relative: str) -> Path | None:
+    """root/relative, matching each part case-insensitively like Windows does."""
+    current = root
+    for part in Path(relative).parts:
+        exact = current / part
+        if exact.exists() or exact.is_symlink():
+            current = exact
+            continue
+        folded = part.casefold()
+        try:
+            match = next(
+                (child for child in current.iterdir() if child.name.casefold() == folded), None
+            )
+        except (NotADirectoryError, FileNotFoundError):
+            return None
+        if match is None:
+            return None
+        current = match
+    return current
+
+
+def expand_fomod_files(
+    extracted: Path, fomod_files: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Turn FOMOD (source, destination) pairs into one pair per real file.
+
+    A ``<folder>`` entry names a directory: every file below it is installed
+    under the destination, keeping its sub folders (an empty destination
+    means the install root). Sources are matched case-insensitively, as
+    FOMOD scripts are written for Windows. Missing sources are left out.
+    When two entries target the same file, the later one wins (FOMOD
+    priority order), so each destination appears once. Raises ValueError
+    for a source outside ``extracted``.
+    """
+    root = extracted.resolve()
+    result: list[tuple[str, str]] = []
+    for src_rel, dst_rel in fomod_files:
+        if not (extracted / src_rel).resolve().is_relative_to(root):
+            raise ValueError(f"FOMOD path traversal blocked (src): {src_rel!r}")
+        found = _find_case_insensitive(extracted, src_rel) if src_rel else extracted
+        if found is None or found.is_symlink():
+            continue
+        if not found.resolve().is_relative_to(root):
+            raise ValueError(f"FOMOD path traversal blocked (src): {src_rel!r}")
+        if found.is_file():
+            result.append((found.relative_to(extracted).as_posix(), dst_rel))
+        elif found.is_dir():
+            for item in sorted(found.rglob("*")):
+                if item.is_file() and not item.is_symlink():
+                    sub = item.relative_to(found).as_posix()
+                    result.append((
+                        item.relative_to(extracted).as_posix(),
+                        f"{dst_rel.rstrip('/')}/{sub}" if dst_rel.strip("/") else sub,
+                    ))
+    by_destination: dict[str, tuple[str, str]] = {}
+    for src, dst in result:
+        key = Path(dst).as_posix().casefold()
+        by_destination.pop(key, None)  # re-insert: the later entry wins
+        by_destination[key] = (src, dst)
+    return list(by_destination.values())
+
+
 def install_fomod_files(
     extracted: Path,
     fomod_files: list[tuple[str, str]],
@@ -782,7 +844,7 @@ def install_fomod_files(
     extracted_resolved = extracted.resolve()
     dest_resolved = dest_root.resolve()
 
-    for src_rel, dst_rel in fomod_files:
+    for src_rel, dst_rel in expand_fomod_files(extracted, fomod_files):
         src_file = (extracted / src_rel).resolve()
         if not src_file.is_relative_to(extracted_resolved):
             raise ValueError(f"FOMOD path traversal blocked (src): {src_rel!r}")
@@ -812,8 +874,14 @@ def check_conflicts_fomod(
     dest_root: Path,
     manifest: dict,
     installing_mod: str,
+    extracted: Path | None = None,
 ) -> list[tuple[str, str]]:
-    """Check conflicts for a specific (src, dst) file list instead of a full extract tree."""
+    """Check conflicts for a specific (src, dst) file list instead of a full extract tree.
+
+    With ``extracted``, folder entries are expanded to the files they hold.
+    """
+    if extracted is not None:
+        fomod_files = expand_fomod_files(extracted, fomod_files)
     file_to_mod: dict[str, str] = {}
     for mod_name, entry in manifest.items():
         if mod_name == installing_mod:
