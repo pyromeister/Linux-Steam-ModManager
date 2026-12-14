@@ -12,11 +12,6 @@
   <a href="#installation">Install</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Features">Features</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games">Supported Games</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/wiki">Wiki</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/issues">Issues</a>
 </p>
 
-<p align="center">
-  <a href="docs/promo/lsmm-promo.mp4"><img src="docs/promo/lsmm-promo.gif" width="820" alt="LSMM promo: mod list, profiles, conflict hints and supported frameworks"/></a>
-  <br><sub>Click for the full-quality video (MP4, 1080p)</sub>
-</p>
-
 > ⚠️ **Alpha software.** Core install/manage flows work for several games, but expect rough edges. Keep backups before using LSMM with large or important mod setups.
 
 LSMM is a native GTK4/libadwaita mod manager for Steam Deck users and Linux gamers who want an alternative to running Vortex or MO2 through Wine. It installs mods from archives or straight from Nexus Mods, switches them on and off, sorts load orders, keeps profiles and backups, and sets up the frameworks a game needs (script extenders, BepInEx, SMAPI, RED4ext).
