@@ -38,7 +38,7 @@ Archives that contain the same file in several folders (alternative versions) as
 
 Deployed files are **hard links** to the staged files (a copy when the game is on a different drive). Symlinks look like Windows reparse points to programs inside Proton: redscript then fails with “Could not load script sources” and CET reports that every Lua mod “failed to load”.
 
-If you installed mods with LSMM before version 1.0, they may still be symlinks. Click **Disable All** and then **Enable All** once to redeploy them as hard links.
+If you installed mods with LSMM before version 0.5, they may still be symlinks. Click **Disable All** and then **Enable All** once to redeploy them as hard links.
 
 ### Files that were already there
 

@@ -58,6 +58,17 @@
   </provides>
 
   <releases>
+    <release version="0.5.0" date="2026-12-14">
+      <description>
+        <p>New interface built around your games (games sidebar with Steam
+        artwork, grouped mod list with release dates, conflict hints and
+        filters, light and dark mode), modpack install and Update All for
+        Nexus Mods, cancellable downloads, automatic DLL overrides for BepInEx
+        and RED4ext, hard-link deploy for Cyberpunk 2077, faster game switching,
+        safer downloads and archive handling, and self-update for git
+        checkouts.</p>
+      </description>
+    </release>
     <release version="0.4.0-alpha" date="2026-12-05">
       <description>
         <p>Adds Cyberpunk 2077 support with RED4ext, REDmod, ArchiveXL,
