@@ -17,7 +17,8 @@
 LSMM is a native GTK4/libadwaita mod manager for Steam Deck users and Linux gamers who want an alternative to running Vortex or MO2 through Wine. It installs mods from archives or straight from Nexus Mods, switches them on and off, sorts load orders, keeps profiles and backups, and sets up the frameworks a game needs (script extenders, BepInEx, SMAPI, RED4ext).
 
 <p align="center">
-  <img src="docs/screenshots/mods.png" width="820" alt="LSMM mod list for Cyberpunk 2077 with release dates and conflict hints"/>
+  <a href="docs/promo/lsmm-promo.mp4"><img src="docs/promo/lsmm-promo.gif" width="820" alt="LSMM promo: mod list, profiles, conflict hints and supported frameworks"/></a>
+  <br><sub>Click for the full-quality video (MP4, 1080p)</sub>
 </p>
 
 **Highlights:** one-click **NXM downloads** from Nexus Mods with a download queue and FOMOD support · **update checks** and **modpacks** (Nexus collections) · **conflict hints** and an “Old” badge for mods that may break after a game patch · drag-and-drop **load order** with LOOT for Bethesda games · named **profiles** per game · native, Flatpak and Snap Steam, SD cards included. [All features →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Features)
