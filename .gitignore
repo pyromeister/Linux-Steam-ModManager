@@ -53,7 +53,7 @@ htmlcov/
 docs/*
 !docs/game-profile-schema.md
 !docs/QA.md
-!docs/release-notes-1.0.md
+!docs/release-notes-*.md
 !docs/screenshots/
 !docs/promo/
 !docs/wiki/
