@@ -12,6 +12,11 @@
   <a href="#installation">Install</a> · <a href="#supported-games">Supported Games</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/wiki">Wiki</a> · <a href="https://github.com/pyromeister/Linux-Steam-ModManager/issues">Issues</a>
 </p>
 
+<p align="center">
+  <a href="docs/promo/lsmm-promo.mp4"><img src="docs/promo/lsmm-promo.gif" width="820" alt="LSMM promo: mod list, profiles, conflict hints and supported frameworks"/></a>
+  <br><sub>Click for the full-quality video (MP4, 1080p)</sub>
+</p>
+
 > ⚠️ **Alpha software.** Core install/manage flows work for several games, but expect rough edges. Keep backups before using LSMM with large or important mod setups.
 
 ---
