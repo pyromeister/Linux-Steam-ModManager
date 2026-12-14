@@ -2,12 +2,14 @@
 
 Welcome to the **Linux Steam ModManager** wiki: guides and reference documentation for users and contributors.
 
-For installation and a quick start, see the [README](https://github.com/pyromeister/Linux-Steam-ModManager#readme).
+For a quick start, see the [README](https://github.com/pyromeister/Linux-Steam-ModManager#readme).
 
 ## Using LSMM
 
 | Page | Description |
 |------|-------------|
+| [Installation](Installation) | Flatpak and source install per distribution, updating, optional tools |
+| [Features](Features) | Everything LSMM does, grouped by area |
 | [User Guide](User-Guide) | A tour of the window: games, mod list, filters, profiles, Engine tab, settings |
 | [Nexus Mods and Modpacks](Nexus-Mods-and-Modpacks) | API key, NXM links, download queue, updates, modpacks (collections) |
 | [Troubleshooting](Troubleshooting) | Logs, bug reports and fixes for common problems |

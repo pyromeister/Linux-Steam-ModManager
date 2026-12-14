@@ -1,6 +1,8 @@
 **[Home](Home)**
 
 **Using LSMM**
+- [Installation](Installation)
+- [Features](Features)
 - [User Guide](User-Guide)
 - [Nexus Mods and Modpacks](Nexus-Mods-and-Modpacks)
 - [Troubleshooting](Troubleshooting)
@@ -19,3 +21,5 @@
 **Contributing**
 - [Adding a New Game](Adding-a-New-Game)
 - [Project Structure](Project-Structure)
+
+<sub>Edit these pages in [`docs/wiki/`](https://github.com/pyromeister/Linux-Steam-ModManager/tree/main/docs/wiki): the wiki is synced from there.</sub>

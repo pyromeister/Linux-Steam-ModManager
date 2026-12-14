@@ -1,6 +1,6 @@
 # User Guide
 
-A tour of the LSMM window. For installation see the [README](https://github.com/pyromeister/Linux-Steam-ModManager#installation).
+A tour of the LSMM window. For installation see [Installation](Installation).
 
 ![LSMM main window](https://raw.githubusercontent.com/pyromeister/Linux-Steam-ModManager/main/docs/screenshots/mods.png)
 

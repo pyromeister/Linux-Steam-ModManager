@@ -33,6 +33,11 @@ No pip dependencies — standard library only.
 - [ ] Describe what changes and why in the PR body
 - [ ] Reference any related issue (`Closes #N`)
 - [ ] Tested manually against at least one game profile
+- [ ] Checked the wiki pages in `docs/wiki/` and updated the ones the change affects
+
+## Documentation and wiki
+
+The [wiki](https://github.com/pyromeister/Linux-Steam-ModManager/wiki) is generated from `docs/wiki/*.md`. The *Sync wiki* workflow copies those files into the wiki on every push to `main`, so edit the pages in the repository, not in the wiki: direct wiki edits are overwritten on the next sync. Keep the README short and put details in the wiki.
 
 ## Code style
 
