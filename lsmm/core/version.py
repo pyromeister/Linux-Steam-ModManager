@@ -3,7 +3,7 @@
 A source checkout reads ``pyproject.toml`` directly, so an older ``pip install``
 of LSMM elsewhere on the system cannot report a stale version. Installed
 packages (pip, Flatpak) use the package metadata, which pip builds from the
-same file. A git checkout adds the commit, e.g. ``0.4.0-alpha (git 017796d)``.
+same file. A git checkout adds the commit, e.g. ``0.5.0 (git 017796d)``.
 """
 import re
 from pathlib import Path

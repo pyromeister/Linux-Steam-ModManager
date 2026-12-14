@@ -257,6 +257,13 @@ def test_update_check_stable_ignores_prereleases():
     assert updater.newest_release(releases, "1.0.1") is None
 
 
+def test_update_check_alpha_users_see_stable_0_5():
+    """0.4.0-alpha installs are told about v0.5.0; 0.5.0 itself is up to date."""
+    releases = [_rel("v0.5.0"), _rel("v0.4.0-alpha", pre=True), _rel("v0.3.1-alpha", pre=True)]
+    assert updater.newest_release(releases, "0.4.0-alpha") == ("v0.5.0", "https://x/v0.5.0")
+    assert updater.newest_release(releases, "0.5.0") is None
+
+
 def test_version_key_orders_prerelease_before_final():
     key = updater._parse_version
     assert key("v1.0.0-alpha") < key("1.0.0") < key("v1.0.1-alpha")

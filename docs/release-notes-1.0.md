@@ -77,6 +77,10 @@ workflows for Nexus Mods, and a lot of hardening under the hood.
 ## Release day checklist
 
 1. Finish the live tests above and the Deck QA.
+   Since 0.5.0 already shipped most of the highlights below (see
+   `docs/release-notes-0.5.md`), rewrite them as changes since 0.5.0 and
+   drop the draft note at the top: `release.yml` publishes this file as
+   the release text.
 2. Set `version = "1.0.0"` in `pyproject.toml`.
 3. Remove the "Alpha software" note from `README.md`.
 4. Add the release to `flatpak/io.github.pyromeister.lsmm.metainfo.xml`

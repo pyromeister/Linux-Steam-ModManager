@@ -34,7 +34,7 @@ LSMM keeps its own files in XDG-style folders in your home directory. The Flatpa
 
 ### Manifest
 
-The manifest records every installed mod: its files, version, Nexus IDs, release date and install choices (FOMOD options, archive variant). Since LSMM 1.0 it is split by game (format 2). The first start of 1.0 migrates the old file and keeps it as `installed_mods.json.v1.bak`. Writes are atomic, so a crash never leaves a half-written manifest.
+The manifest records every installed mod: its files, version, Nexus IDs, release date and install choices (FOMOD options, archive variant). Since LSMM 0.5 it is split by game (format 2). The first start of 0.5 migrates the old file and keeps it as `installed_mods.json.v1.bak`. Writes are atomic, so a crash never leaves a half-written manifest.
 
 ### Archive cache
 

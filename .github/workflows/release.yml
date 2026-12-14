@@ -14,6 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check tag matches pyproject.toml
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match pyproject.toml version ${version}"
+            exit 1
+          fi
+
       - name: Create GitHub Release
         run: |
           if gh release view "${GITHUB_REF_NAME}" &>/dev/null; then
@@ -23,7 +31,17 @@ jobs:
             if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
               prerelease_args+=(--prerelease)
             fi
-            gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes "${prerelease_args[@]}"
+            # Hand-written notes when docs/release-notes-<version>.md or
+            # docs/release-notes-<major.minor>.md exists, else GitHub's list.
+            version="${GITHUB_REF_NAME#v}"
+            notes_args=(--generate-notes)
+            for f in "docs/release-notes-${version}.md" "docs/release-notes-${version%.*}.md"; do
+              if [[ -f "$f" ]]; then
+                notes_args=(--notes-file "$f" --title "LSMM ${version}")
+                break
+              fi
+            done
+            gh release create "${GITHUB_REF_NAME}" --verify-tag "${notes_args[@]}" "${prerelease_args[@]}"
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

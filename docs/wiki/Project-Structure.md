@@ -13,7 +13,8 @@ Linux-Steam-ModManager/
 ├── docs/
 │   ├── QA.md                       # Manual release QA checklists
 │   ├── game-profile-schema.md      # Source of the Game Profile Schema wiki page
-│   ├── release-notes-1.0.md
+│   ├── release-notes-0.5.md        # Release notes for v0.5.0 (used by release.yml)
+│   ├── release-notes-1.0.md        # Draft for 1.0
 │   └── screenshots/                # README and AppStream screenshots
 ├── flatpak/                        # Flatpak manifest, .desktop, AppStream metainfo
 ├── .github/workflows/
