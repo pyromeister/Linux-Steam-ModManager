@@ -138,11 +138,14 @@ jobs:
     container:
       image: archlinux:base-devel
     steps:
+      # git first: without it the checkout is a plain download without .git
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed git desktop-file-utils
+
       - uses: actions/checkout@v7
 
       - name: Build and install the package from this checkout
         run: |
-          pacman -Syu --noconfirm --needed git desktop-file-utils
           useradd -m builder
           echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
