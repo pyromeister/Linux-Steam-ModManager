@@ -12,6 +12,12 @@ take the `lsmm-x86_64.flatpak` bundle from the artifacts of a recent
 and install it with `flatpak install --user lsmm.flatpak`. The Flatpak
 registers the `nxm://` handler itself.
 
+## Arch Linux (AUR)
+
+*Not on the AUR yet, planned for 1.0.* The
+[`PKGBUILD`](https://github.com/pyromeister/Linux-Steam-ModManager/tree/main/packaging/aur)
+is in the repository.
+
 ## From source
 
 LSMM needs Python 3.10+, GTK 4 and libadwaita 1.x with their GObject
@@ -76,7 +82,9 @@ and offers **Update & Restart**. It only fast-forwards, reinstalls the Python
 dependencies when they changed (inside a venv; otherwise it shows the `pip`
 command), and stops with an explanation if you have uncommitted changes or
 local commits. From a terminal: `python3 modlauncher.py self-update`
-(`--check` only looks). Flatpak installs update with `flatpak update`.
+(`--check` only looks). Flatpak installs update with `flatpak update`,
+distribution packages with your package manager: LSMM never updates itself there,
+it only tells you when a new version is out.
 
 ## Optional tools
 

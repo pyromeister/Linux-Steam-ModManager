@@ -131,3 +131,35 @@ jobs:
           flatpak run --command=python3 io.github.pyromeister.lsmm \
             -c "import py7zr, defusedxml, lsmm.core.installer; print('imports ok')"
           flatpak run --command=sh io.github.pyromeister.lsmm -c "command -v unrar && command -v lsmm-gui"
+
+  arch:
+    name: Arch package
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and install the package from this checkout
+        run: |
+          pacman -Syu --noconfirm --needed git desktop-file-utils
+          useradd -m builder
+          echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
+          cp -r packaging/aur /home/builder/pkg
+          # makepkg takes a source file that is already there instead of
+          # downloading the release archive.
+          git config --global --add safe.directory "$PWD"
+          git archive --format=tar.gz --prefix="Linux-Steam-ModManager-${version}/" \
+            -o "/home/builder/pkg/lsmm-${version}.tar.gz" HEAD
+          chown -R builder /home/builder/pkg
+          su builder -c "cd ~/pkg && makepkg -si --noconfirm && makepkg --printsrcinfo"
+
+      - name: Smoke test the installed package
+        run: |
+          cd /
+          lsmm --version
+          lsmm self-update | tee /dev/stderr | grep -q "AUR helper"
+          python -c "import lsmm.gui.window; print('GUI imports ok')"
+          test -f /usr/share/lsmm/style.css
+          desktop-file-validate /usr/share/applications/io.github.pyromeister.lsmm.desktop

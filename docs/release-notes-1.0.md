@@ -81,7 +81,8 @@ workflows for Nexus Mods, and a lot of hardening under the hood.
    `docs/release-notes-0.5.md`), rewrite them as changes since 0.5.0 and
    drop the draft note at the top: `release.yml` publishes this file as
    the release text.
-2. Set `version = "1.0.0"` in `pyproject.toml`.
+2. Set `version = "1.0.0"` in `pyproject.toml` and `pkgver` in
+   `packaging/aur/PKGBUILD`.
 3. Remove the "Alpha software" note from `README.md`.
 4. Add the release to `flatpak/io.github.pyromeister.lsmm.metainfo.xml`
    (newest first, date of the tag):
@@ -101,3 +102,4 @@ workflows for Nexus Mods, and a lot of hardening under the hood.
    release. Paste the Highlights above into it.
 7. Flathub: change the `lsmm` module source in the manifest to the tagged
    archive (see `flatpak/README.md`) and open the submission PR.
+8. AUR: publish the `PKGBUILD` as described in `packaging/aur/README.md`.

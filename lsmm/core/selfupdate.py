@@ -6,8 +6,11 @@
   Local work is never overwritten: uncommitted changes to tracked files,
   local commits or a detached HEAD stop the update with an explanation.
 * Flatpak: updates come from ``flatpak update``.
-* Anything else (pip, distro package): the GitHub release check in
-  :mod:`lsmm.core.updater` points to the release page.
+* Distribution packages (AUR, COPR ...): the package ships ``lsmm/_packaged.py``
+  with ``PACKAGE_MANAGER`` and ``UPDATE_COMMAND``. LSMM then never updates
+  itself and names that command instead.
+* Anything else (pip): the GitHub release check in :mod:`lsmm.core.updater`
+  points to the release page.
 """
 from __future__ import annotations
 
@@ -38,10 +41,28 @@ def repo_root() -> Path | None:
     return root if (root / ".git").exists() else None
 
 
+def packaged_info() -> tuple[str, str] | None:
+    """(package manager, update command) when a distribution package set them.
+
+    Packagers write ``lsmm/_packaged.py`` into the installed package, see
+    ``packaging/aur/PKGBUILD``. The file is never part of the repository.
+    """
+    try:
+        from lsmm import _packaged
+    except ImportError:
+        return None
+    return (
+        str(getattr(_packaged, "PACKAGE_MANAGER", "") or "your package manager"),
+        str(getattr(_packaged, "UPDATE_COMMAND", "") or ""),
+    )
+
+
 def install_kind() -> str:
     """'flatpak', 'git' or 'package'."""
     if in_flatpak():
         return "flatpak"
+    if packaged_info() is not None:
+        return "package"
     if repo_root() is not None and shutil.which("git"):
         return "git"
     return "package"
@@ -50,6 +71,10 @@ def install_kind() -> str:
 def package_update_hint() -> str:
     if install_kind() == "flatpak":
         return f"Update with your software center or:  flatpak update {FLATPAK_APP_ID}"
+    packaged = packaged_info()
+    if packaged is not None:
+        manager, command = packaged
+        return f"Update with {manager}:  {command}" if command else f"Update with {manager}."
     return "Download the new release from GitHub or update with the package manager you installed it with."
 
 

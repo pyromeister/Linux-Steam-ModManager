@@ -1,0 +1,65 @@
+# Maintainer: pyromeister <155836012+pyromeister@users.noreply.github.com>
+
+# Kept in step with pyproject.toml. Before publishing a release to the AUR run
+# "updpkgsums" and "makepkg --printsrcinfo > .SRCINFO", see README.md here.
+pkgname=lsmm
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="Native Linux mod manager for Steam games"
+arch=('any')
+url="https://github.com/pyromeister/Linux-Steam-ModManager"
+license=('GPL-3.0-or-later')
+depends=(
+  'gtk4'
+  'hicolor-icon-theme'
+  'libadwaita'
+  'python'
+  'python-defusedxml'
+  'python-gobject'
+  'python-py7zr'
+  'unrar'
+  'xdg-utils'
+)
+makedepends=(
+  'python-build'
+  'python-installer'
+  'python-setuptools'
+  'python-wheel'
+)
+optdepends=(
+  'loot: sort the load order of Bethesda games'
+  'protontricks: REDmod deployment for Cyberpunk 2077'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_srcdir="Linux-Steam-ModManager-$pkgver"
+_appid=io.github.pyromeister.lsmm
+
+build() {
+  cd "$_srcdir"
+  # Turns the built-in self-update off: pacman owns these files.
+  cat > lsmm/_packaged.py <<'EOF'
+PACKAGE_MANAGER = "your AUR helper"
+UPDATE_COMMAND = "paru -Syu lsmm"
+EOF
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$_srcdir"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+
+  install -Dm644 "flatpak/$_appid.desktop" "$pkgdir/usr/share/applications/$_appid.desktop"
+  sed -i '/^X-Flatpak=/d' "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "flatpak/$_appid.metainfo.xml" "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
+  install -Dm644 assets/style.css "$pkgdir/usr/share/lsmm/style.css"
+
+  local size
+  for size in 48x48 256x256; do
+    install -Dm644 "assets/hicolor/$size/apps/lsmm.png" \
+      "$pkgdir/usr/share/icons/hicolor/$size/apps/$_appid.png"
+  done
+  install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/actions" \
+    assets/hicolor/scalable/actions/*.svg
+}

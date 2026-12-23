@@ -46,3 +46,12 @@ def test_requirements_txt_matches_pyproject():
         pytest.skip("tomllib needs Python 3.11+")
     deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     assert sorted(reqs) == sorted(deps)
+
+
+def test_aur_package_matches_pyproject():
+    pkgbuild = (ROOT / "packaging" / "aur" / "PKGBUILD").read_text()
+    version = re.search(r'^version = "(.+)"$', (ROOT / "pyproject.toml").read_text(), re.MULTILINE).group(1)
+    assert f"\npkgver={version}\n" in pkgbuild
+    for dep in _runtime_dependencies():
+        assert f"'python-{dep}'" in pkgbuild, f"{dep} is missing in the PKGBUILD"
+    assert "lsmm/_packaged.py" in pkgbuild  # self-update stays off

@@ -173,10 +173,13 @@ def _populate_settings_page(page, window, dialog=None):
     update_row.set_title("Check for updates")
     from lsmm.core import selfupdate
     kind = selfupdate.install_kind()
-    update_row.set_subtitle(
-        "Running from a git checkout: fetch new changes and update with one click"
-        if kind == "git" else "Check GitHub for a newer version of Linux Steam ModManager"
-    )
+    if kind == "git":
+        subtitle = "Running from a git checkout: fetch new changes and update with one click"
+    elif kind == "flatpak" or selfupdate.packaged_info() is not None:
+        subtitle = selfupdate.package_update_hint()
+    else:
+        subtitle = "Check GitHub for a newer version of Linux Steam ModManager"
+    update_row.set_subtitle(subtitle)
     updates_group.add(update_row)
 
     check_btn = Gtk.Button(label="Check Now")

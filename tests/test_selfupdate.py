@@ -140,6 +140,29 @@ def test_install_kind(monkeypatch, tmp_path):
     assert selfupdate.install_kind() == "git"
 
 
+def test_distro_package_never_self_updates(monkeypatch, tmp_path, capsys):
+    import sys
+    import types
+    import lsmm
+    marker = types.ModuleType("lsmm._packaged")
+    marker.PACKAGE_MANAGER = "your AUR helper"
+    marker.UPDATE_COMMAND = "paru -Syu lsmm"
+    monkeypatch.setitem(sys.modules, "lsmm._packaged", marker)
+    monkeypatch.setattr(lsmm, "_packaged", marker, raising=False)
+    monkeypatch.setattr(selfupdate, "in_flatpak", lambda: False)
+    # Even inside a git checkout the package's own marker wins.
+    monkeypatch.setattr(selfupdate, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(selfupdate, "check_git", lambda *a, **k: pytest.fail("must not touch git"))
+    assert selfupdate.install_kind() == "package"
+    assert selfupdate.package_update_hint() == "Update with your AUR helper:  paru -Syu lsmm"
+    assert cli.main(["self-update"]) == 0
+    assert "paru -Syu lsmm" in capsys.readouterr().out
+
+
+def test_checkout_has_no_package_marker():
+    assert selfupdate.packaged_info() is None
+
+
 def test_cli_self_update_for_packages(monkeypatch, capsys):
     monkeypatch.setattr(selfupdate, "install_kind", lambda: "flatpak")
     monkeypatch.setenv("FLATPAK_ID", "x")
