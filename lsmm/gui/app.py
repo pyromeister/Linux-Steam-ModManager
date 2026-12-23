@@ -68,7 +68,10 @@ class ModManagerApp(Adw.Application):
         assets_dir = ROOT / "assets"
         css_file = assets_dir / "style.css"
         if not css_file.exists():
-            css_file = Path("/app/share/lsmm/style.css")
+            # Flatpak (/app) and distribution packages (/usr)
+            css_file = Path(sys.prefix) / "share/lsmm/style.css"
+            if not css_file.exists():
+                css_file = Path("/app/share/lsmm/style.css")
         if assets_dir.exists():
             display = Gdk.Display.get_default()
             Gtk.IconTheme.get_for_display(display).add_search_path(str(assets_dir))

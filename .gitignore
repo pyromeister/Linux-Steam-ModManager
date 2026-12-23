@@ -59,3 +59,4 @@ docs/*
 !docs/wiki/
 lsmm-roadmap.md
 backup/
+lsmm/_packaged.py
