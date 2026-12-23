@@ -48,6 +48,7 @@ Linux-Steam-ModManager/
 │   │   ├── diagnostics.py          # "Export logs" zip
 │   │   ├── qa_report.py            # `lsmm qa-report`
 │   │   ├── updater.py              # Release check against GitHub (debounced)
+│   │   ├── larian.py               # Baldur's Gate 3 .pak reader and modsettings.lsx
 │   │   ├── github_release.py       # Download a release asset and verify its SHA-256
 │   │   ├── selfupdate.py           # Self-update for git checkouts
 │   │   ├── utils.py                # available_games(), find_game_by_nexus_domain()
@@ -58,6 +59,7 @@ Linux-Steam-ModManager/
 │   │   ├── bethesda.py             # Starfield, Skyrim SE, Fallout 4, Fallout NV
 │   │   ├── bepinex.py              # Planet Crafter, Craftopia
 │   │   ├── red4.py                 # Cyberpunk 2077 (RED4ext, REDmod, routing)
+│   │   ├── bg3.py                  # Baldur's Gate 3 (paks, modsettings.lsx, Script Extender)
 │   │   ├── reframework.py          # Monster Hunter Wilds (REFramework, pak numbering)
 │   │   ├── modfolder.py            # Stardew Valley (SMAPI), 7 Days to Die, inZOI
 │   │   └── rimworld.py             # RimWorld ModsConfig.xml, Harmony status

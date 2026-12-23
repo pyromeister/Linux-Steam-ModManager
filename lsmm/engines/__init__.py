@@ -1,4 +1,5 @@
 from lsmm.engines.bethesda import BethesdaEngine
+from lsmm.engines.bg3 import BG3Engine
 from lsmm.engines.bepinex import BepInExEngine
 from lsmm.engines.modfolder import ModFolderEngine
 from lsmm.engines.rimworld import RimWorldEngine
@@ -11,6 +12,7 @@ _REGISTRY: dict[str, type] = {
     "modfolder": ModFolderEngine,
     "rimworld": RimWorldEngine,
     "red4": RED4Engine,
+    "bg3": BG3Engine,
     "reframework": REFrameworkEngine,
 }
 

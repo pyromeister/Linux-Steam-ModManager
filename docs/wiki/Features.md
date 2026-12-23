@@ -21,7 +21,7 @@ Everything LSMM does, grouped by area. For a walk through the window see the [Us
 
 ## Mod management
 - Enable/disable mods without uninstalling
-- Drag-and-drop load order for Bethesda games and RimWorld
+- Drag-and-drop load order for Bethesda games, RimWorld and Baldur's Gate 3
 - LOOT sorting for Bethesda games; an **Install LOOT** button sets it up via Flatpak when it is missing
 - Named mod profiles (loadouts) per game
 - Path overrides for game root, data directory, Proton prefix, and script-extender paths

@@ -1,0 +1,13 @@
+{
+  "name": "Baldur's Gate 3",
+  "steam_app_id": "1086940",
+  "engine": "bg3",
+  "game_exe": "bin/bg3.exe",
+  "install_subdir": "Baldurs Gate 3",
+  "nexus_domain": "baldursgate3",
+  "proton": true,
+  "bg3se": {
+    "release_repo": "Norbyte/bg3se",
+    "asset_prefix": "BG3SE-Updater"
+  }
+}

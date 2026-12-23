@@ -20,12 +20,11 @@ import os
 import re
 import shutil
 import tempfile
-import zipfile
 from pathlib import Path
 
 from lsmm.core import installer as installer_core
 from lsmm.core.config import find_library_for_app, get_path_overrides
-from lsmm.core.github_release import download_asset, find_asset
+from lsmm.core.github_release import fetch_zip_member, find_asset
 from lsmm.core.installer import (
     ArchiveVariantsError,
     ConflictError,
@@ -39,7 +38,6 @@ from lsmm.core.installer import (
     save_manifest,
     temp_extract_dir,
 )
-from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 from lsmm.core.staging import (
     get_mod_staging_dir,
     is_staged,
@@ -162,32 +160,19 @@ class REFrameworkEngine(BaseEngine):
         wanted = self.framework_config.get("asset_name", "MHWILDS.zip").casefold()
         version, asset = find_asset(repo, lambda name: name.casefold() == wanted)
         old = load_manifest(self.game_slug).get(self.framework_name, {})
-        with tempfile.TemporaryDirectory(prefix="lsmm_reframework_") as tmp:
-            archive = Path(tmp) / "reframework.zip"
-            download_asset(asset, archive, on_progress=on_progress)
-            with zipfile.ZipFile(archive) as z:
-                member = next(
-                    (m for m in z.infolist()
-                     if m.filename.replace("\\", "/").rsplit("/", 1)[-1].casefold() == FRAMEWORK_DLL),
-                    None,
-                )
-                if member is None:
-                    raise RuntimeError(f"{asset.get('name')} contains no {FRAMEWORK_DLL}")
-                if member.file_size > MAX_FRAMEWORK_DOWNLOAD:
-                    raise RuntimeError(f"{FRAMEWORK_DLL} is too large")
-                data = z.read(member)
-            self.game_root.mkdir(parents=True, exist_ok=True)
-            target = self.game_root / FRAMEWORK_DLL
-            fresh = self.game_root / f".{FRAMEWORK_DLL}.lsmm-new"
-            try:
-                fresh.write_bytes(data)
-                os.replace(fresh, target)
-            finally:
-                fresh.unlink(missing_ok=True)
-            record_install(
-                self.framework_name, archive, [target], game_slug=self.game_slug,
-                backups=old.get("backups"), nexus_meta={"source": "github", "version": version},
-            )
+        data = fetch_zip_member(asset, FRAMEWORK_DLL, on_progress=on_progress)
+        self.game_root.mkdir(parents=True, exist_ok=True)
+        target = self.game_root / FRAMEWORK_DLL
+        fresh = self.game_root / f".{FRAMEWORK_DLL}.lsmm-new"
+        try:
+            fresh.write_bytes(data)
+            os.replace(fresh, target)
+        finally:
+            fresh.unlink(missing_ok=True)
+        record_install(
+            self.framework_name, Path(asset["name"]), [target], game_slug=self.game_slug,
+            backups=old.get("backups"), nexus_meta={"source": "github", "version": version},
+        )
         logger.info("✓ REFramework %s installed", version)
         self.ensure_wine_dll_overrides()
         return version

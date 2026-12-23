@@ -52,6 +52,7 @@ If the game uses the same mod format as an existing engine, reuse it by setting 
 | `rimworld` | RimWorld, including `ModsConfig.xml` |
 | `red4` | Cyberpunk 2077 (REDengine 4 layout, RED4ext, REDmod) |
 | `reframework` | RE Engine games using REFramework and `patch_NNN.pak` files |
+| `bg3` | Baldur's Gate 3 (`modsettings.lsx`, Script Extender) |
 
 Unity games with BepInEx usually only need a profile with `"engine": "bepinex"` and `"proton": true` for the Windows build; LSMM then also sets the `winhttp` DLL override (see [BepInEx Games](BepInEx-Games)). Games that read mods from the Windows *Documents* folder can use `modfolder` with `proton_documents`.
 

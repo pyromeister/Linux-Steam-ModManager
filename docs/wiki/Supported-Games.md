@@ -7,6 +7,7 @@ Bundled profiles live in `lsmm/games/*.json`. User profiles in `~/.config/linux-
 | Game | Profile | Steam App ID | Engine | Framework | Notes |
 |------|---------|-------------|--------|-----------|-------|
 | 7 Days to Die | `7days_to_die` | 251570 | ModFolder | — | Native Linux build; installs into `Mods/` |
+| Baldur's Gate 3 | `baldurs_gate_3` | 1086940 | BG3 | Script Extender | Beta. Proton or native; `.pak` mods and `modsettings.lsx` load order, see [Baldur's Gate 3](Baldurs-Gate-3) |
 | Craftopia | `craftopia` | 1307550 | BepInEx | BepInEx | Proton; `winhttp` DLL override set automatically |
 | Cyberpunk 2077 | `cyberpunk_2077` | 1091500 | RED4 | RED4ext | Proton; ArchiveXL, redscript, CET and REDmod routing, see [Cyberpunk 2077](Cyberpunk-2077) |
 | Fallout 4 | `fallout4` | 377160 | Bethesda | F4SE | `Data/`, `Plugins.txt`, LOOT |
@@ -26,6 +27,7 @@ Bundled profiles live in `lsmm/games/*.json`. User profiles in `~/.config/linux-
 | `bethesda` | yes (`Plugins.txt`, LOOT) | yes | Manages `Data/` and `Plugins.txt` in the Proton prefix, sets up script extenders and INI settings for loose files. See [Bethesda Engine Internals](Bethesda-Engine-Internals). |
 | `bepinex` | — | yes | Installs BepInEx from GitHub, mods into `BepInEx/plugins`. See [BepInEx Games](BepInEx-Games). |
 | `red4` | — | yes | Stages each mod and deploys it as hard links at the game root; RED4ext and REDmod support. See [Cyberpunk 2077](Cyberpunk-2077). |
+| `bg3` | yes (`modsettings.lsx`) | yes | Installs `.pak` mods, manages the module list, sets up the Script Extender. See [Baldur's Gate 3](Baldurs-Gate-3). |
 | `reframework` | — | yes | Installs REFramework, routes `natives/` and `reframework/` files and numbers `.pak` patches. See [Monster Hunter Wilds](Monster-Hunter-Wilds). |
 | `modfolder` | — | yes | Installs into a mods folder (`Mods/` or a folder in the Proton *Documents*); SMAPI setup when the profile has `smapi`. |
 | `rimworld` | yes (`ModsConfig.xml`) | yes | One folder per mod under `Mods/<packageId>`; Harmony is always loaded first. |

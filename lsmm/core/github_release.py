@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from lsmm.core import net
@@ -14,7 +16,7 @@ from lsmm.core.limits import MAX_FRAMEWORK_DOWNLOAD
 logger = logging.getLogger(__name__)
 
 USER_AGENT = "linux-mod-manager/1.0"
-_API = "https://api.github.com/repos/{repo}/releases?per_page=10"
+_API = "https://api.github.com/repos/{repo}/releases?per_page=50"
 
 
 def find_asset(repo: str, matches) -> tuple[str, dict]:
@@ -70,3 +72,18 @@ def download_asset(asset: dict, dest: Path, on_progress=None) -> str:
         dest.unlink(missing_ok=True)
         raise
     return sha.hexdigest()
+
+
+def fetch_zip_member(asset: dict, filename: str, on_progress=None) -> bytes:
+    """Download a zip ``asset`` and return the one file called ``filename``."""
+    with tempfile.TemporaryDirectory(prefix="lsmm_release_") as tmp:
+        archive = Path(tmp) / "asset.zip"
+        download_asset(asset, archive, on_progress=on_progress)
+        with zipfile.ZipFile(archive) as z:
+            for member in z.infolist():
+                if member.filename.replace("\\", "/").rsplit("/", 1)[-1].casefold() != filename.casefold():
+                    continue
+                if member.file_size > MAX_FRAMEWORK_DOWNLOAD:
+                    raise RuntimeError(f"{filename} is too large")
+                return z.read(member)
+    raise RuntimeError(f"{asset.get('name')} contains no {filename}")
