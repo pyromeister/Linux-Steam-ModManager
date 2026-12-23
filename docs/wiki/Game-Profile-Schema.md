@@ -34,6 +34,7 @@ Drop a file in the user directory to add a new game or override a bundled profil
 | `bepinex` | object | Optional BepInEx install metadata |
 | `red4ext` | object | RED4ext release metadata for `red4` profiles |
 | `redmod` | object | REDmod executable metadata for `red4` profiles |
+| `reframework` | object | REFramework download for `reframework` profiles: `github_repo` and `asset_name`, e.g. `MHWILDS.zip` |
 | `harmony` | object | HarmonyRimWorld metadata for the `rimworld` profile |
 
 ## Engines
@@ -45,6 +46,7 @@ Drop a file in the user directory to add a new game or override a bundled profil
 | `bepinex` | The Planet Crafter, Craftopia — Unity + BepInEx |
 | `rimworld` | RimWorld — manages RimWorld mod folders and `ModsConfig.xml` |
 | `red4` | Cyberpunk 2077 — routes RED4 mods and manages RED4ext/REDmod integration |
+| `reframework` | Monster Hunter Wilds — REFramework, loose files and numbered `.pak` patches |
 
 ## Script extender
 

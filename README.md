@@ -23,7 +23,7 @@ LSMM is a native GTK4/libadwaita mod manager for Steam Deck users and Linux game
 
 **Highlights:** one-click **NXM downloads** from Nexus Mods with a download queue and FOMOD support · **update checks** and **modpacks** (Nexus collections) · **conflict hints** and an “Old” badge for mods that may break after a game patch · drag-and-drop **load order** with LOOT for Bethesda games · named **profiles** per game · native, Flatpak and Snap Steam, SD cards included. [All features →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Features)
 
-**Supported games:** Starfield, Skyrim Special Edition, Fallout 4, Fallout: New Vegas, Cyberpunk 2077, The Planet Crafter, Craftopia, Stardew Valley, 7 Days to Die, inZOI and RimWorld. [Details →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games) · [Request a game](https://github.com/pyromeister/Linux-Steam-ModManager/issues/new?template=game_request.yml) · [Add your own profile](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Game-Profile-Schema)
+**Supported games:** Starfield, Skyrim Special Edition, Fallout 4, Fallout: New Vegas, Cyberpunk 2077, The Planet Crafter, Craftopia, Stardew Valley, 7 Days to Die, inZOI, RimWorld and Monster Hunter Wilds (beta). [Details →](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Supported-Games) · [Request a game](https://github.com/pyromeister/Linux-Steam-ModManager/issues/new?template=game_request.yml) · [Add your own profile](https://github.com/pyromeister/Linux-Steam-ModManager/wiki/Game-Profile-Schema)
 
 ---
 

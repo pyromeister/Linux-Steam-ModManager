@@ -12,6 +12,7 @@ Bundled profiles live in `lsmm/games/*.json`. User profiles in `~/.config/linux-
 | Fallout 4 | `fallout4` | 377160 | Bethesda | F4SE | `Data/`, `Plugins.txt`, LOOT |
 | Fallout: New Vegas | `falloutnv` | 22380 | Bethesda | NVSE | Tested. Needs **GE-Proton** (stock Proton 9 breaks NVSE injection); `appdata_name: FalloutNV` |
 | inZOI | `inzoi` | 2456740 | ModFolder | — | Proton; mods go to `Documents/inZOI/Mods` in the Proton prefix |
+| Monster Hunter Wilds | `monster_hunter_wilds` | 2246340 | REFramework | REFramework | Beta. Proton; loose files, scripts and `.pak` mods, see [Monster Hunter Wilds](Monster-Hunter-Wilds) |
 | RimWorld | `rimworld` | 294100 | RimWorld | HarmonyRimWorld (status) | Native; `ModsConfig.xml` load order, Harmony status in the Engine tab |
 | Skyrim Special Edition | `skyrim_se` | 489830 | Bethesda | SKSE | `Data/`, `Plugins.txt`, LOOT |
 | Starfield | `starfield` | 1716740 | Bethesda | SFSE | `Data/`, `Plugins.txt`, LOOT |
@@ -25,6 +26,7 @@ Bundled profiles live in `lsmm/games/*.json`. User profiles in `~/.config/linux-
 | `bethesda` | yes (`Plugins.txt`, LOOT) | yes | Manages `Data/` and `Plugins.txt` in the Proton prefix, sets up script extenders and INI settings for loose files. See [Bethesda Engine Internals](Bethesda-Engine-Internals). |
 | `bepinex` | — | yes | Installs BepInEx from GitHub, mods into `BepInEx/plugins`. See [BepInEx Games](BepInEx-Games). |
 | `red4` | — | yes | Stages each mod and deploys it as hard links at the game root; RED4ext and REDmod support. See [Cyberpunk 2077](Cyberpunk-2077). |
+| `reframework` | — | yes | Installs REFramework, routes `natives/` and `reframework/` files and numbers `.pak` patches. See [Monster Hunter Wilds](Monster-Hunter-Wilds). |
 | `modfolder` | — | yes | Installs into a mods folder (`Mods/` or a folder in the Proton *Documents*); SMAPI setup when the profile has `smapi`. |
 | `rimworld` | yes (`ModsConfig.xml`) | yes | One folder per mod under `Mods/<packageId>`; Harmony is always loaded first. |
 

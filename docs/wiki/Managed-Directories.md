@@ -74,5 +74,5 @@ Steam artwork that was not in your local Steam library and had to be downloaded 
 | `Plugins.txt` in the game's Proton prefix | Bethesda load order |
 | `ModsConfig.xml` in RimWorld's config folder | RimWorld load order and activation |
 | Game INI files | *Ensure INI Settings* (Bethesda) |
-| `<Steam>/userdata/<user>/config/localconfig.vdf` | DLL overrides in the launch options for BepInEx and RED4ext under Proton. The previous version is kept as `localconfig.vdf.lsmm-bak`. |
+| `<Steam>/userdata/<user>/config/localconfig.vdf` | DLL overrides in the launch options for BepInEx, RED4ext and REFramework under Proton. The previous version is kept as `localconfig.vdf.lsmm-bak`. |
 | `~/.local/share/applications/linux-mod-manager.desktop` | `install-nxm-handler.sh` (source installs only) |
