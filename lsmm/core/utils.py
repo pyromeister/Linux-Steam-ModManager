@@ -24,6 +24,9 @@ def load_engine(game: str):
     if engine_name == "red4":
         from lsmm.engines.red4 import RED4Engine
         return RED4Engine(profile)
+    if engine_name == "reframework":
+        from lsmm.engines.reframework import REFrameworkEngine
+        return REFrameworkEngine(profile)
     raise ValueError(f"Engine '{engine_name}' not yet implemented")
 
 

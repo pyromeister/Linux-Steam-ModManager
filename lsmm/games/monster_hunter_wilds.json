@@ -1,0 +1,13 @@
+{
+  "name": "Monster Hunter Wilds",
+  "steam_app_id": "2246340",
+  "engine": "reframework",
+  "game_exe": "MonsterHunterWilds.exe",
+  "install_subdir": "MonsterHunterWilds",
+  "nexus_domain": "monsterhunterwilds",
+  "proton": true,
+  "reframework": {
+    "github_repo": "praydog/REFramework-nightly",
+    "asset_name": "MHWILDS.zip"
+  }
+}

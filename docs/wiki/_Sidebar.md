@@ -10,6 +10,7 @@
 
 **Game notes**
 - [Cyberpunk 2077](Cyberpunk-2077)
+- [Monster Hunter Wilds](Monster-Hunter-Wilds)
 - [BepInEx Games](BepInEx-Games)
 - [Bethesda Engine Internals](Bethesda-Engine-Internals)
 
