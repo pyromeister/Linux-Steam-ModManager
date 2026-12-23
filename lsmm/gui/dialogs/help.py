@@ -92,7 +92,7 @@ def build_help_panel(win) -> Gtk.ScrolledWindow:
          "All mods of the game, grouped into frameworks and mods. Use the switch to "
          "enable or disable a mod; the chips filter by state, age or conflicts."),
         ("Load Order tab",
-         "Bethesda games and RimWorld: drag rows to reorder, then click Save Order. "
+         "Bethesda games, RimWorld and Baldur's Gate 3: drag rows to reorder, then click Save Order. "
          "Sort with LOOT sorts Bethesda plugins automatically."),
         ("Profiles tab",
          "Save the current mod selection as a named profile, load it later, or import "

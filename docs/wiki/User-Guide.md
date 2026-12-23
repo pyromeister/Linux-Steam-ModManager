@@ -68,11 +68,12 @@ What happens during an install:
 
 ## Load Order tab
 
-Only shown for games with a load order: the Bethesda games and RimWorld.
+Only shown for games with a load order: the Bethesda games, RimWorld and Baldur's Gate 3.
 
 - Drag rows to reorder, then click **Save Order**. Unsaved changes are lost when you switch games or close LSMM.
 - Bethesda games: **Sort with LOOT** sorts the plugins with [LOOT](https://loot.github.io/). If LOOT is missing, **Install LOOT** installs the LOOT Flatpak from Flathub after you confirm.
 - RimWorld: Harmony is always kept at the top.
+- Baldur's Gate 3: see [Baldur's Gate 3](Baldurs-Gate-3).
 
 ## Profiles tab
 

@@ -73,6 +73,7 @@ Steam artwork that was not in your local Steam library and had to be downloaded 
 | Files in the game folder | Installing, enabling, disabling and uninstalling mods; framework setup |
 | `Plugins.txt` in the game's Proton prefix | Bethesda load order |
 | `ModsConfig.xml` in RimWorld's config folder | RimWorld load order and activation |
+| `Mods/` and `modsettings.lsx` in Baldur's Gate 3's data directory | Mods, load order and activation. The previous `modsettings.lsx` is kept as `modsettings.lsx.lsmm-bak`. |
 | Game INI files | *Ensure INI Settings* (Bethesda) |
-| `<Steam>/userdata/<user>/config/localconfig.vdf` | DLL overrides in the launch options for BepInEx, RED4ext and REFramework under Proton. The previous version is kept as `localconfig.vdf.lsmm-bak`. |
+| `<Steam>/userdata/<user>/config/localconfig.vdf` | DLL overrides in the launch options for BepInEx, RED4ext, REFramework and the BG3 Script Extender under Proton. The previous version is kept as `localconfig.vdf.lsmm-bak`. |
 | `~/.local/share/applications/linux-mod-manager.desktop` | `install-nxm-handler.sh` (source installs only) |

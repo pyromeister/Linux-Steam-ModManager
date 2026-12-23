@@ -27,6 +27,9 @@ def load_engine(game: str):
     if engine_name == "reframework":
         from lsmm.engines.reframework import REFrameworkEngine
         return REFrameworkEngine(profile)
+    if engine_name == "bg3":
+        from lsmm.engines.bg3 import BG3Engine
+        return BG3Engine(profile)
     raise ValueError(f"Engine '{engine_name}' not yet implemented")
 
 

@@ -10,6 +10,7 @@
 
 **Game notes**
 - [Cyberpunk 2077](Cyberpunk-2077)
+- [Baldur's Gate 3](Baldurs-Gate-3)
 - [Monster Hunter Wilds](Monster-Hunter-Wilds)
 - [BepInEx Games](BepInEx-Games)
 - [Bethesda Engine Internals](Bethesda-Engine-Internals)
