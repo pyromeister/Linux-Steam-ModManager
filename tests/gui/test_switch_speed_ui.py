@@ -22,7 +22,11 @@ def pump_until(cond, timeout=5.0) -> None:
     ctx = GLib.MainContext.default()
     end = time.time() + timeout
     while time.time() < end:
-        ctx.iteration(False)
+        # Several rounds per tick: redraws outrank idle callbacks and would
+        # otherwise starve them on a slow software renderer.
+        for _ in range(50):
+            if not ctx.iteration(False):
+                break
         if cond():
             return
         time.sleep(0.005)

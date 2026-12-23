@@ -32,4 +32,4 @@ Under Proton it needs the launch option `WINEDLLOVERRIDES="DWrite=n,b" %command%
 | Proton | `<Steam library>/steamapps/compatdata/1086940/pfx/drive_c/users/steamuser/AppData/Local/Larian Studios/Baldur's Gate 3/` |
 | Native (Steam Deck) | `~/.local/share/Larian Studios/Baldur's Gate 3/` |
 
-LSMM uses the native folder when the game's `bin` folder contains no Windows program. The Script Extender needs the Proton version: in Steam open *Properties › Compatibility* and force a Proton version.
+LSMM uses the native folder when the game's `bin` folder contains no Windows program. You can set another *Data dir* with **Edit Paths** in the Engine tab. The Script Extender needs the Proton version: in Steam open *Properties › Compatibility* and force a Proton version.

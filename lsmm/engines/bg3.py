@@ -85,7 +85,9 @@ class BG3Engine(BaseEngine):
             (self.game_root / "bin").is_dir() and not any((self.game_root / "bin").glob("*.exe"))
             and NATIVE_DATA_DIR.is_dir()
         )
-        self.data_dir = NATIVE_DATA_DIR if self.is_native else proton_data
+        self.data_dir = Path(
+            overrides.get("data_dir") or (NATIVE_DATA_DIR if self.is_native else proton_data)
+        )
         self.mods_dir = Path(overrides.get("mods_dir") or self.data_dir / "Mods")
         self.modsettings_path = self.data_dir / "PlayerProfiles/Public/modsettings.lsx"
         self.paths = self  # the GUI and `lsmm check` call engine.paths.verify()

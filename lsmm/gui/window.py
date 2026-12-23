@@ -1291,17 +1291,6 @@ class ModManagerWindow(Adw.ApplicationWindow):
 
     # ── Header actions ────────────────────────────────────────────────────────
 
-    def _on_check(self, _btn):
-        if not self.engine:
-            self._toast("Select a game first")
-            return
-        if hasattr(self.engine, "verify"):
-            self._show_verify_warnings(self.engine.verify())
-        elif hasattr(self.engine, "paths"):
-            self._show_verify_warnings(self.engine.paths.verify())
-        else:
-            self._toast("Check not supported for this engine")
-
     def _update_setup_btn(self):
         if not self.engine:
             self.setup_btn.set_label("Script Extender")
