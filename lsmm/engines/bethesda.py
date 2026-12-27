@@ -60,6 +60,7 @@ exec "${{new_args[@]}}"
 class BethesdaEngine(BaseEngine):
     has_load_order = True
     has_loot_sort = True
+    has_plugin_order = True
     has_script_extender = True
     has_activation_toggle = True
     # Script extender DLLs have no on/off switch here (Plugins.txt only
@@ -324,6 +325,15 @@ class BethesdaEngine(BaseEngine):
 
     def get_load_order(self) -> list[str]:
         return PluginsFile.read(self.paths.plugins_txt).get_order()
+
+    def get_plugin_order(self) -> tuple[list[str], set[str]]:
+        order = PluginsFile.read(self.paths.plugins_txt).get_full_order()
+        try:
+            present = {p.name.lower() for p in self.paths.data_dir.iterdir()
+                       if p.suffix.lower() in PLUGIN_EXTENSIONS}
+        except OSError:
+            present = set()
+        return order, present - {n.lower() for n in order}
 
     def set_load_order(self, order: list[str]) -> None:
         pf = PluginsFile.read(self.paths.plugins_txt)

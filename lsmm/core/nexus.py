@@ -32,6 +32,10 @@ class NexusRateLimitError(RuntimeError):
         self.retry_after = retry_after
 
 
+class CollectionAccessError(RuntimeError):
+    """Nexus refuses the collection package. The message is user-facing."""
+
+
 def nxm_error_message(exc: Exception) -> str:
     """Format a user-facing error string for an NXM download failure."""
     msg = str(exc)
@@ -392,6 +396,7 @@ def fetch_collection_graphql(slug: str, api_key: str) -> dict | None:
                 name
                 game { domainName }
                 latestPublishedRevision {
+                    downloadLink
                     modFiles {
                         optional
                         fileId
@@ -432,10 +437,65 @@ def fetch_collection_graphql(slug: str, api_key: str) -> dict | None:
                 "name": (f.get("mod") or {}).get("name") or "",
                 "optional": mf.get("optional", False),
             })
-        return {"name": col_name, "game_domain": game_domain, "mods": mods}
+        return {"name": col_name, "game_domain": game_domain, "mods": mods,
+                "download_link": rev.get("downloadLink")}
     except (KeyError, TypeError) as e:
         logging.warning("fetch_collection_graphql parse error: %s | response: %s", e, response)
         return None
+
+
+def fetch_collection_download_link(slug: str, api_key: str) -> str:
+    """Ask for the API path of the latest revision's package. One request, no retry."""
+    query = {
+        "query": "query GetCollectionPackage($slug: String!) { collection(slug: $slug) "
+                 "{ latestPublishedRevision { downloadLink } } }",
+        "variables": {"slug": slug},
+    }
+    raw = net.request("https://api.nexusmods.com/v2/graphql", data=json.dumps(query).encode(),
+                      headers=_api_headers(api_key) | {"Content-Type": "application/json"},
+                      max_retries=1)
+    try:
+        link = json.loads(raw)["data"]["collection"]["latestPublishedRevision"]["downloadLink"]
+    except (KeyError, TypeError, ValueError) as e:
+        raise CollectionAccessError("Nexus does not know this collection (any more)") from e
+    if not link:
+        raise CollectionAccessError("Nexus offers no package for this collection")
+    return link
+
+
+# Only plain segments, so a link from the API can't steer the request (which
+# carries the API key) to another host or path.
+_COLLECTION_LINK = re.compile(r"(?:https://api\.nexusmods\.com)?(/v2/collections(?:/[A-Za-z0-9_-]+)+)")
+
+
+def get_collection_package_url(download_link: str, api_key: str) -> str:
+    """Resolve a revision's ``downloadLink`` to a CDN URL. One request, no retry.
+
+    ``downloadLink`` is an API path that answers with a list of mirrors, not
+    the archive itself. Raises CollectionAccessError when Nexus refuses it to
+    this account.
+    """
+    m = _COLLECTION_LINK.fullmatch(download_link or "")
+    if not m:
+        raise CollectionAccessError("Nexus sent an unexpected link for the collection package")
+    try:
+        data = json.loads(net.request(f"https://api.nexusmods.com{m.group(1)}",
+                                      headers=_api_headers(api_key), max_retries=1))
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise NexusRateLimitError(_retry_after(e)) from e
+        if e.code in (401, 403):
+            raise CollectionAccessError(
+                "Nexus refused the collection package. It may need a Premium account "
+                "or a valid API key."
+            ) from e
+        raise
+    links = data.get("download_links") if isinstance(data, dict) else data
+    for link in links if isinstance(links, list) else []:
+        uri = link.get("URI") if isinstance(link, dict) else None
+        if isinstance(uri, str) and uri.lower().startswith("https://"):
+            return uri
+    raise CollectionAccessError("Nexus offers no download for the collection package")
 
 
 def download_file(url: str, dest: Path, on_progress=None, expected_md5: str | None = None,

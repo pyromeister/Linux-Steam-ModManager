@@ -16,6 +16,8 @@ class BaseEngine(ABC):
     # LOOT only knows Bethesda games: other engines with a load order
     # (RimWorld) must not offer "Sort with LOOT".
     has_loot_sort: bool = False
+    # Plugin files in a load order that a Nexus collection can prescribe (#104).
+    has_plugin_order: bool = False
     has_script_extender: bool = False
     has_activation_toggle: bool = False
     supports_staging: bool = False
@@ -222,6 +224,13 @@ class BaseEngine(ABC):
         raise NotImplementedError
 
     def set_load_order(self, order: list[str]) -> None:
+        raise NotImplementedError
+
+    # --- Plugin order (only implement if has_plugin_order = True) ---
+
+    def get_plugin_order(self) -> tuple[list[str], set[str]]:
+        """Every listed plugin in order (also inactive ones), and the lower-case
+        names of plugin files that are present but not listed (base game)."""
         raise NotImplementedError
 
     def move_mod(self, mod_name: str, new_position: int) -> None:

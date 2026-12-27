@@ -39,6 +39,7 @@ Linux-Steam-ModManager/
 │   │   ├── accent.py               # Accent colour from game artwork
 │   │   ├── proton.py               # Proton detection and launch helpers
 │   │   ├── nexus.py                # NXM links, downloads, update checks, collections
+│   │   ├── collection_manifest.py  # Plugin order from a collection package, comparison
 │   │   ├── net.py                  # Hardened HTTP client (HTTPS, timeouts, size limits)
 │   │   ├── limits.py               # Download/extraction/subprocess limits
 │   │   ├── safexml.py              # defusedxml-based parsing for mod files

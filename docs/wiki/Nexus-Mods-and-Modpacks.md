@@ -63,6 +63,18 @@ Then:
   - **Skip** leaves a mod for later, **Open Again** reopens the page (for example after logging in to Nexus), **Stop** ends the guide.
   - If your browser saves the file to `~/Downloads` instead of opening the `nxm://` link (for example with “Manual Download”), LSMM picks the archive up from there.
 
+### Plugin load order (Bethesda games)
+
+For games with a `Plugins.txt`, the **Install Missing…** window has a second tab, **Load Order**. It compares your plugins with the order in the collection:
+
+- **Wrong position**: the plugin is installed but has to move. The row names the plugin it should load after, and its expected and current position among the collection's plugins.
+- **Missing**: the collection expects the plugin, but it is not installed.
+- **Correct**: everything else. Plugins that are not part of the collection do not count.
+
+The tab only shows differences, it changes nothing. Reorder plugins in the Load Order tab of the main window. LOOT may sort plugins differently on purpose.
+
+LSMM reads the order from the collection package when you import the modpack. If that did not work, **Get Load Order** in the tab tries again, once per click. Nexus may refuse the package to free accounts; the import and the mod list work without it. Modpacks imported before this feature need to be imported again.
+
 LSMM never downloads files for free accounts without your click on the website: that is a Nexus rule.
 
 ## Privacy and limits

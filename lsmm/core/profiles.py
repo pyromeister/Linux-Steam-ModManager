@@ -49,15 +49,34 @@ def _save_all(game_slug: str, profiles: dict) -> None:
 
 def save(game_slug: str, name: str, active_mods: list[str], load_order: list[str],
          collection_mods: list[dict] | None = None,
-         collection_game_domain: str | None = None) -> None:
+         collection_game_domain: str | None = None,
+         collection_slug: str | None = None,
+         collection_load_order: list[dict] | None = None) -> None:
     profiles = load_all(game_slug)
     entry = {"active_mods": active_mods, "load_order": load_order}
     if collection_mods is not None:
         entry["collection_mods"] = collection_mods
     if collection_game_domain is not None:
         entry["collection_game_domain"] = collection_game_domain
+    if collection_slug is not None:
+        entry["collection_slug"] = collection_slug
+    if collection_load_order is not None:
+        entry["collection_load_order"] = collection_load_order
     profiles[name] = entry
     _save_all(game_slug, profiles)
+
+
+def update(game_slug: str, name: str, **fields) -> bool:
+    """Change some fields of an existing profile and keep the rest (collection data).
+
+    Returns False, and saves nothing, if the profile does not exist.
+    """
+    profiles = load_all(game_slug)
+    if name not in profiles:
+        return False
+    profiles[name].update(fields)
+    _save_all(game_slug, profiles)
+    return True
 
 
 def delete(game_slug: str, name: str) -> None:

@@ -30,6 +30,7 @@ Everything LSMM does, grouped by area. For a walk through the window see the [Us
 - Requires a free [Nexus API key](https://www.nexusmods.com/users/myaccount?tab=api)
 - **Check for Updates** follows Nexus' update chain; **Update All** updates only the mods you tick
 - **Modpacks** (Nexus collections): import a collection link as a profile, then install the missing mods. Premium accounts get **Install All**; free accounts get a step-by-step guide that opens each file page and picks up browser downloads from `~/Downloads`
+- For Bethesda modpacks, a **Load Order** tab shows which plugins are missing or not where the collection wants them
 - Version, file size and release date in the mod list, taken from the update check (no extra Nexus requests)
 
 ## Game-specific support
