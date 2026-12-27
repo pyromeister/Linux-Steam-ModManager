@@ -11,6 +11,8 @@ MiB = 1024 ** 2
 # Downloads
 MAX_MOD_DOWNLOAD = 16 * GiB          # Nexus mod files and collection items
 MAX_FRAMEWORK_DOWNLOAD = 256 * MiB   # BepInEx, SMAPI, script extenders
+MAX_COLLECTION_PACKAGE = 256 * MiB   # collection.json plus the curator's bundled files
+MAX_COLLECTION_MANIFEST = 64 * MiB   # collection.json itself, unpacked
 
 # Archive extraction
 MAX_ARCHIVE_MEMBERS = 200_000

@@ -1,3 +1,4 @@
+import logging
 import threading
 
 import gi
@@ -7,6 +8,8 @@ from gi.repository import Adw, GLib, Gtk
 
 from lsmm.core import profiles as prof
 from lsmm.core.config import get_nexus_api_key
+
+logger = logging.getLogger(__name__)
 
 
 def rebuild_profiles_popover(window, popover):
@@ -96,10 +99,8 @@ def rebuild_profiles_popover(window, popover):
             name = profile_names[dropdown.get_selected()]
             active = [m["name"] for m in window.engine.list_mods() if m["active"]]
             order = window.engine.get_load_order() if window.engine.has_load_order else []
-            existing = prof.get(slug, name) or {}
-            prof.save(slug, name, active, order,
-                      collection_mods=existing.get("collection_mods"),
-                      collection_game_domain=existing.get("collection_game_domain"))
+            if not prof.update(slug, name, active_mods=active, load_order=order):
+                prof.save(slug, name, active, order)
             window._toast(f"Saved: {name}")
             popover.popdown()
             window._update_active_set_label()
@@ -175,12 +176,14 @@ def on_import_collection(window, url: str):
 
     collection_slug = m.group(2)
     slug = window._game_slug
+    wants_order = window.engine.has_plugin_order
     api_key = get_nexus_api_key()
 
     def run():
         collection_name = collection_slug
         collection_mods = None
         game_domain = None
+        load_order = None
         fetch_failed = False
 
         if not api_key:
@@ -196,6 +199,8 @@ def on_import_collection(window, url: str):
                 collection_name = info.get("name") or collection_slug
                 collection_mods = info.get("mods")
                 game_domain = info.get("game_domain")
+                if wants_order and info.get("download_link"):
+                    load_order = _load_order_or_none(collection_slug, api_key, info["download_link"])
             else:
                 fetch_failed = True
 
@@ -208,7 +213,9 @@ def on_import_collection(window, url: str):
 
         prof.save(slug, collection_name, [], [],
                   collection_mods=collection_mods,
-                  collection_game_domain=game_domain)
+                  collection_game_domain=game_domain,
+                  collection_slug=collection_slug,
+                  collection_load_order=load_order)
         mod_count = len(collection_mods) if collection_mods else 0
         GLib.idle_add(window._refresh_all)
         if collection_mods:
@@ -219,6 +226,61 @@ def on_import_collection(window, url: str):
             GLib.idle_add(show_collection_import_dialog, window, collection_name, mod_count)
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def _load_order_or_none(collection_slug: str, api_key: str, download_link: str) -> list[dict] | None:
+    """The collection's plugin order, or None: the import must work without it."""
+    from lsmm.core import collection_manifest
+    try:
+        return collection_manifest.fetch_load_order(collection_slug, api_key, download_link)
+    except RuntimeError as e:
+        logger.warning("No load order for collection %s: %s", collection_slug, e)
+        return None
+
+
+# Collections whose package is being fetched: a second click must not start
+# another download (guard against request loops).
+_fetching: set[str] = set()
+
+
+def fetch_load_order_for_profile(window, game_slug: str, name: str, on_done) -> bool:
+    """Fetch and save the plugin order of an imported modpack, once per click.
+
+    ``on_done(error)`` runs in the GUI thread; ``error`` is None on success.
+    Returns False if nothing was started.
+    """
+    from lsmm.core import collection_manifest
+
+    collection_slug = (prof.get(game_slug, name) or {}).get("collection_slug")
+    api_key = get_nexus_api_key()
+    if not api_key:
+        window._toast("Set your Nexus API key in Settings first")
+        return False
+    if not collection_slug or collection_slug in _fetching:
+        return False
+    _fetching.add(collection_slug)
+
+    def run():
+        order, error = None, None
+        try:
+            order = collection_manifest.fetch_load_order(collection_slug, api_key)
+        except RuntimeError as e:
+            error = str(e)
+        except Exception:
+            logger.exception("Reading the load order of collection %s failed", collection_slug)
+            error = "Could not read the collection's load order"
+        finally:
+            _fetching.discard(collection_slug)
+        GLib.idle_add(finish, order, error)
+
+    def finish(order, error):
+        if error is None:
+            prof.update(game_slug, name, collection_load_order=order)
+        on_done(error)
+        return GLib.SOURCE_REMOVE  # an idle callback that returns True would repeat
+
+    threading.Thread(target=run, daemon=True).start()
+    return True
 
 
 def _show_rename_dialog(window, popover, slug: str, old_name: str):

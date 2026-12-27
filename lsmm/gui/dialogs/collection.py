@@ -55,7 +55,8 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
     win.set_default_size(540, 680)
 
     toolbar_view = Adw.ToolbarView()
-    toolbar_view.add_top_bar(Adw.HeaderBar())
+    header_bar = Adw.HeaderBar()
+    toolbar_view.add_top_bar(header_bar)
 
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
@@ -130,9 +131,128 @@ def show_collection_mods_dialog(window, profile_name: str, game_slug: str):
     scroll = Gtk.ScrolledWindow()
     scroll.set_child(outer)
     scroll.set_vexpand(True)
-    toolbar_view.set_content(scroll)
+    if window.engine and window.engine.has_plugin_order:
+        stack = Adw.ViewStack()
+        stack.add_titled_with_icon(scroll, "mods", "Mods", "package-x-generic-symbolic")
+        stack.add_titled_with_icon(
+            make_load_order_page(window, game_slug, profile_name),
+            "load_order", "Load Order", "view-list-ordered-symbolic")
+        header_bar.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        toolbar_view.set_content(stack)
+    else:
+        toolbar_view.set_content(scroll)
     win.set_content(toolbar_view)
     win.present()
+
+
+def make_load_order_page(window, game_slug: str, profile_name: str) -> Gtk.Widget:
+    """Read-only comparison of the collection's plugin order with Plugins.txt (#104)."""
+    page = Adw.Bin()
+
+    def show():
+        data = prof.get(game_slug, profile_name) or {}
+        expected = data.get("collection_load_order")
+        if expected:
+            page.set_child(_load_order_comparison(window, expected))
+        elif expected is not None:
+            page.set_child(_load_order_status(
+                "No load order", "This collection does not set a plugin order."))
+        elif data.get("collection_slug"):
+            page.set_child(_load_order_status(
+                "Load order not loaded yet",
+                "LSMM reads it from the collection package on Nexus.",
+                on_fetch=fetch))
+        else:
+            page.set_child(_load_order_status(
+                "Load order not available",
+                "This modpack was imported by an older LSMM version. Import its URL again to get it."))
+
+    def fetch(button):
+        from lsmm.gui.handlers.collection import fetch_load_order_for_profile
+
+        def done(error):
+            if error:
+                button.set_label("Get Load Order")
+                button.set_sensitive(True)
+                window._toast(error)
+                page.get_child().set_description(GLib.markup_escape_text(error))
+            else:
+                show()
+
+        if fetch_load_order_for_profile(window, game_slug, profile_name, done):
+            button.set_label("Loading…")
+            button.set_sensitive(False)
+
+    show()
+    return page
+
+
+def _load_order_status(title: str, text: str, on_fetch=None) -> Gtk.Widget:
+    status = Adw.StatusPage(title=title, description=text, icon_name="view-list-ordered-symbolic")
+    if on_fetch:
+        button = Gtk.Button(label="Get Load Order")
+        button.add_css_class("suggested-action")
+        button.add_css_class("pill")
+        button.set_halign(Gtk.Align.CENTER)
+        button.connect("clicked", on_fetch)
+        status.set_child(button)
+    return status
+
+
+def _wrong_position_text(plugin: dict) -> str:
+    where = f"after {plugin['after']}" if plugin["after"] else "first"
+    text = f"Should load {where}"
+    if plugin["expected"] != plugin["actual"]:
+        text += f" (position {plugin['expected']}, now {plugin['actual']})"
+    return text
+
+
+def _load_order_comparison(window, expected: list) -> Gtk.Widget:
+    from lsmm.core.collection_manifest import compare_load_order
+
+    current, unlisted = window.engine.get_plugin_order()
+    result = compare_load_order(expected, current, ignore=unlisted)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    for side in ("start", "end", "top", "bottom"):
+        getattr(box, f"set_margin_{side}")(12)
+
+    hint = Gtk.Label(
+        label="Compared with the order in the collection. LOOT may sort plugins differently on purpose.",
+        wrap=True, xalign=0)
+    hint.add_css_class("dim-label")
+    hint.add_css_class("caption")
+    box.append(hint)
+
+    def section(title: str, rows: list[tuple[str, str]], icon: str, css_class: str):
+        if not rows:
+            return
+        heading = Gtk.Label(label=f"{title} ({len(rows)})", xalign=0)
+        heading.add_css_class("heading")
+        box.append(heading)
+        listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        listbox.add_css_class("boxed-list")
+        for name, detail in rows:
+            row = Adw.ActionRow(use_markup=False)  # before the title: names may hold "&"
+            row.set_title(name)
+            row.set_subtitle(detail)
+            image = Gtk.Image.new_from_icon_name(icon)
+            image.add_css_class(css_class)
+            row.add_prefix(image)
+            listbox.append(row)
+        box.append(listbox)
+
+    section("Wrong position", [(p["name"], _wrong_position_text(p)) for p in result.wrong],
+            "dialog-warning-symbolic", "warning")
+    section("Missing", [(p["name"], "" if p["enabled"] else "Turned off in the collection")
+                        for p in result.missing],
+            "dialog-warning-symbolic", "warning")
+    section("Correct", [(p["name"], f"Position {p['position']}") for p in result.correct],
+            "emblem-ok-symbolic", "success")
+
+    scroll = Gtk.ScrolledWindow(vexpand=True)
+    scroll.set_child(box)
+    return scroll
 
 
 def _make_install_bar(window, dialog, missing: list, game_domain: str) -> Gtk.Widget:

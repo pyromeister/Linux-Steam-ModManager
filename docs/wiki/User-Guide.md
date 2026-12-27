@@ -84,7 +84,7 @@ A profile is a named set of enabled mods plus the load order.
 - **New Profile** saves the current state.
 - **Load** switches to a profile; mods that are not part of it are disabled.
 - **Save** overwrites a profile with the current state, **Rename** and **Delete** do what they say.
-- **Import Modpack…** turns a Nexus collection into a profile, and **Install Missing…** installs the mods it still needs. See [Nexus Mods and Modpacks](Nexus-Mods-and-Modpacks#modpacks-nexus-collections).
+- **Import Modpack…** turns a Nexus collection into a profile, and **Install Missing…** installs the mods it still needs. For Bethesda games it also compares your load order with the collection's. See [Nexus Mods and Modpacks](Nexus-Mods-and-Modpacks#modpacks-nexus-collections).
 
 ## Engine tab
 

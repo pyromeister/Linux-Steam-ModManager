@@ -17,7 +17,7 @@ LSMM keeps its own files in XDG-style folders in your home directory. The Flatpa
 
 `games/` is checked before the bundled profiles, so you can add a game or override a bundled one without changing the installation. **Add Game** in the sidebar copies a profile here. See [Game Profile Schema](Game-Profile-Schema).
 
-`profiles/<game>.json` holds the named profiles of a game (enabled mods + load order) and which one is active.
+`profiles/<game>.json` holds the named profiles of a game (enabled mods + load order) and which one is active. An imported modpack also keeps its collection ID, mod list and, for Bethesda games, the collection's plugin order.
 
 ## Data: `~/.local/share/linux-mod-manager/`
 
