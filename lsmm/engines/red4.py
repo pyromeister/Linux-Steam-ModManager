@@ -27,6 +27,7 @@ from lsmm.core.config import (
     find_library_for_app,
     get_path_overrides,
 )
+from lsmm.core.fomod import detect_fomod
 from lsmm.core.steam_launch import merge_wine_dll_overrides  # noqa: F401 - re-exported
 from lsmm.core.installer import (
     ArchiveVariantsError,
@@ -1273,9 +1274,38 @@ class RED4Engine(BaseEngine):
             return False
         return False
 
+    @staticmethod
+    def _is_emptied(entry: dict, game_slug: str, mod_name: str) -> bool:
+        """True when a forced install of another mod took all files of this one."""
+        return bool(entry.get("staged")) and not scan_staged(game_slug, mod_name)[0]
+
+    def _restore_emptied_mod(self, mod_name: str, entry: dict) -> None:
+        """Install an emptied mod again from its cached archive.
+
+        Raises ConflictError while the mod that took the files is installed.
+        """
+        archive = next(
+            (Path(p) for p in (entry.get("archive_cache"), entry.get("archive"))
+             if p and Path(p).is_file()), None,
+        )
+        # The options once picked in a FOMOD installer are not stored.
+        if archive is None or detect_fomod(archive) is not None:
+            raise ValueError(
+                f"{mod_name} has no files left, another mod replaced them. "
+                "Uninstall it and install it again."
+            )
+        logger.info("Restoring %s from %s", mod_name, archive)
+        self.install(
+            archive, mod_name=mod_name, nexus_meta=entry.get("nexus"),
+            variant=entry.get("variant"),
+        )
+
     def enable_mod(self, mod_name: str) -> None:
         entry = load_manifest(self.game_slug).get(mod_name)
         game_slug = self.profile.get("slug", "cyberpunk_2077")
+        if entry and self._is_emptied(entry, game_slug, mod_name):
+            self._restore_emptied_mod(mod_name, entry)
+            return
         if not entry or not is_staged(game_slug, mod_name):
             raise ValueError(f"Mod not installed: {mod_name}")
         was_active = self._is_mod_active(game_slug, mod_name)
@@ -1346,6 +1376,11 @@ class RED4Engine(BaseEngine):
             try:
                 if self._is_framework_copy(name, game_slug):
                     raise ValueError(f"{name} is the mod framework and stays as it is")
+                if active and entry and self._is_emptied(entry, game_slug, name):
+                    raise ValueError(
+                        f"{name} has no files left, another mod replaced them. "
+                        "Switch it on by itself to restore it."
+                    )
                 if not entry or not is_staged(game_slug, name):
                     raise ValueError(f"Mod not installed: {name}")
                 if active and claims is None:

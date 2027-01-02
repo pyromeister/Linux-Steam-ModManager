@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Gio
 
+from lsmm.core.installer import ConflictError
 from lsmm.core.updater import check_for_update
 from lsmm.core.config import (
     get_steam_root, get_steam_candidates,
@@ -37,7 +38,7 @@ from lsmm.gui.handlers.updates import _idle_once
 from lsmm.core import cancel, mod_age, steam_art
 from lsmm.core.conflicts import conflict_text, conflict_tooltip
 from lsmm.gui.widgets.activity_panel import build_activity_tab
-from lsmm.gui.handlers.install import install_batch, do_uninstall
+from lsmm.gui.handlers.install import install_batch, do_uninstall, report_failure
 from lsmm.gui.handlers.nxm import do_nxm_import
 from lsmm.gui.handlers.updates import do_check_updates
 
@@ -74,6 +75,14 @@ def _list_store_from_filter(f: Gtk.FileFilter) -> Gio.ListStore:
 
 
 # ── Main window ───────────────────────────────────────────────────────────────
+
+def _toggle_error_text(error: Exception) -> str:
+    """One line for a toast; a conflict would list every file."""
+    if isinstance(error, ConflictError):
+        owners = ", ".join(sorted({owner for _file, owner in error.conflicts}))
+        return f"{len(error.conflicts)} file(s) belong to {owners}"
+    return str(error)
+
 
 class ModManagerWindow(Adw.ApplicationWindow):
     def __init__(self, app, pending_nxm: str | None = None):
@@ -1047,15 +1056,46 @@ class ModManagerWindow(Adw.ApplicationWindow):
             row.toggle()
 
     def _on_toggle_mod(self, mod_name: str, active: bool):
+        engine, slug = self.engine, self._game_slug
+
         def run():
-            if active:
-                self.engine.enable_mod(mod_name)
-            else:
-                self.engine.disable_mod(mod_name)
-            GLib.idle_add(self._update_active_set_label)
-            if self.engine.has_load_order:
+            try:
+                if active:
+                    engine.enable_mod(mod_name)
+                else:
+                    engine.disable_mod(mod_name)
+            except Exception as error:  # noqa: BLE001 - shown as a toast
+                verb = "enable" if active else "disable"
+                log.exception("Could not %s %s", verb, mod_name)
+                report_failure(self, verb.capitalize(), mod_name, error,
+                               f"Could not {verb} {mod_name}: {_toggle_error_text(error)}")
+            GLib.idle_add(self._after_mod_toggled, slug)
+            if engine.has_load_order:
                 GLib.idle_add(self._refresh_load_order)
         threading.Thread(target=run, daemon=True).start()
+
+    def _after_mod_toggled(self, slug: str | None) -> None:
+        """Bring header, filter chips and rows in line with the mods on disk."""
+        if slug != self._game_slug or not self.engine:
+            return  # another game was selected meanwhile
+        try:
+            mods = self.engine.list_mods()
+        except Exception:
+            log.warning("Could not re-read the mod list after a toggle", exc_info=True)
+            return
+        try:
+            mod_age.add_install_dates(mods, self._row_manifest)  # for the "Old" count
+        except Exception:
+            log.debug("No install dates for the mod list", exc_info=True)
+        active = {m["name"]: bool(m.get("active")) for m in mods}
+        row = self.mods_list.get_first_child()
+        while row is not None:
+            if isinstance(row, ModRow) and row.mod_name in active:
+                row.set_active_silently(active[row.mod_name])
+            row = row.get_next_sibling()
+        self._update_filter_counts(mods)
+        self.mods_list.invalidate_filter()
+        self._update_active_set_label(mods)
 
     # ── Install ───────────────────────────────────────────────────────────────
 

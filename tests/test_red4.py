@@ -1445,3 +1445,66 @@ def test_uninstall_of_staging_only_red4ext_leaves_staging_alone(engine, tmp_path
     engine.uninstall("RED4ext")
     assert "RED4ext" not in installer.load_manifest("cyberpunk_2077")
     assert all(path.exists() for path in staged)
+
+
+def _two_versions(engine, tmp_path):
+    old = make_zip(tmp_path / "old.zip", {"shared.archive": "old"})
+    new = make_zip(tmp_path / "new.zip", {"shared.archive": "new"})
+    engine.install(old, mod_name="Old", nexus_meta={"mod_id": 7})
+    engine.install(new, mod_name="New", force=True)
+    return engine.game_root / "archive/pc/mod/shared.archive"
+
+
+def test_enable_restores_a_mod_emptied_by_a_forced_install(engine, tmp_path):
+    destination = _two_versions(engine, tmp_path)
+    engine.uninstall("New")
+    assert not destination.exists()
+
+    engine.enable_mod("Old")
+
+    assert destination.read_text() == "old"
+    assert hard_linked(destination)
+    assert {m["name"]: m["active"] for m in engine.list_mods()} == {"Old": True}
+    assert installer.load_manifest("cyberpunk_2077")["Old"]["nexus"] == {"mod_id": 7}
+
+
+@pytest.mark.parametrize("disable_first", [False, True])
+def test_enable_of_an_emptied_mod_names_the_mod_that_has_its_files(engine, tmp_path, disable_first):
+    destination = _two_versions(engine, tmp_path)
+    if disable_first:
+        engine.disable_mod("New")
+
+    with pytest.raises(ConflictError, match="New"):
+        engine.enable_mod("Old")
+
+    engine.enable_mod("New")
+    assert destination.read_text() == "new"
+
+
+def test_enable_of_an_emptied_mod_without_archive_fails_clearly(engine, tmp_path):
+    _two_versions(engine, tmp_path)
+    engine.uninstall("New")
+    entry = installer.load_manifest("cyberpunk_2077")["Old"]
+    for key in ("archive", "archive_cache"):
+        Path(entry[key]).unlink(missing_ok=True)
+
+    with pytest.raises(ValueError, match="install it again"):
+        engine.enable_mod("Old")
+
+
+def test_enable_of_an_emptied_fomod_mod_asks_for_a_new_install(engine, tmp_path, monkeypatch):
+    _two_versions(engine, tmp_path)
+    engine.uninstall("New")
+    monkeypatch.setattr("lsmm.engines.red4.detect_fomod", lambda _path: object())
+
+    with pytest.raises(ValueError, match="install it again"):
+        engine.enable_mod("Old")
+
+
+def test_bulk_enable_reports_an_emptied_mod_instead_of_success(engine, tmp_path):
+    _two_versions(engine, tmp_path)
+    engine.uninstall("New")
+
+    failures = engine.set_mods_active(["Old"], True)
+
+    assert "no files left" in str(failures["Old"])

@@ -160,6 +160,7 @@ class ModRow(Gtk.ListBoxRow):
             self._suffixes.append(pill)
 
         self._switch = None
+        self._toggle_handler = 0
         if self.group == GROUP_FRAMEWORKS and self.is_active:
             # Frameworks are managed in the Engine tab; no accidental switch-off.
             always = Gtk.Label(label="Always on")
@@ -174,7 +175,8 @@ class ModRow(Gtk.ListBoxRow):
             self._switch.set_active(self.is_active)
             self._switch.set_valign(Gtk.Align.CENTER)
             self._switch.update_property([Gtk.AccessibleProperty.LABEL], [f"Enable {name}"])
-            self._switch.connect("notify::active", lambda sw, _p: on_toggle(name, sw.get_active()))
+            self._toggle_handler = self._switch.connect(
+                "notify::active", lambda sw, _p: on_toggle(name, sw.get_active()))
             self._switch.connect("notify::active", _dim_title, self._title)
             box.append(self._switch)
             self._suffixes.append(self._switch)
@@ -202,6 +204,14 @@ class ModRow(Gtk.ListBoxRow):
             self._title.add_css_class("dim-label")
         else:
             self._title.remove_css_class("dim-label")
+
+    def set_active_silently(self, active: bool) -> None:
+        """Show the mod's real state without triggering a toggle."""
+        self.is_active = active
+        if self._switch is not None and self._switch.get_active() != active:
+            self._switch.handler_block(self._toggle_handler)
+            self._switch.set_active(active)
+            self._switch.handler_unblock(self._toggle_handler)
 
     def set_selecting(self, on: bool) -> None:
         """Show the check box instead of switch and menu, or back."""

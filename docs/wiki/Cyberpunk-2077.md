@@ -44,6 +44,8 @@ If you installed mods with LSMM before version 0.5, they may still be symlinks. 
 
 If a mod would overwrite a file that no installed mod owns (for example something you copied in by hand), LSMM asks first, backs the file up, and puts it back when you uninstall the mod.
 
+If the file belongs to another installed mod and you choose *Install Anyway*, the new mod takes it over. When that takes every file of the older mod (typical for two versions of the same mod), the older one shows as off. To go back, uninstall the newer version and switch the older one on again: LSMM restores it from its stored archive. Mods with a FOMOD installer have to be installed again.
+
 ### CET settings and data of removed mods
 
 While the game runs, Cyber Engine Tweaks writes files into each mod's folder (`db.sqlite3`, a log, settings JSON). When you disable or uninstall a CET mod, LSMM moves these files to `~/.local/share/lsmm/mod-data/cyberpunk_2077/cet/<folder>/` and removes the folder, so CET no longer reports the mod as broken. When the mod is enabled or installed again (also on an update), the files are put back and its settings return. Folders left behind by older LSMM versions (no Lua files, no owning mod) are cleared the same way the next time you disable or uninstall a mod.

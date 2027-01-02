@@ -252,3 +252,81 @@ def test_sort_key_by_name_and_date():
         win._mods_sort = mode
         got = sorted(mods, key=lambda m: w.ModManagerWindow._mod_sort_key(win, m))
         assert [m["name"] for m in got] == expected
+
+
+@pytest.mark.parametrize("enable", [True, False])
+def test_toggle_updates_filter_counts_and_rows(enable):
+    from lsmm.gui.window import ModManagerWindow
+    win = MagicMock()
+    win._game_slug = "cp"
+    win._known_updates = {}
+    win._row_conflicts = {}
+    win._mods_filter = "all"
+    win.mods_search.get_text.return_value = ""
+    win._filter_buttons = {m: Gtk.ToggleButton() for m in ("all", "on", "off", "updates", "old", "problems")}
+    win._update_filter_counts = lambda mods: ModManagerWindow._update_filter_counts(win, mods)
+    win.mods_list = Gtk.ListBox()
+    row = ModRow({"name": "A", "active": not enable}, lambda n, a: None)
+    win.mods_list.append(row)
+    win.mods_list.append(ModRow({"name": "B", "active": True}, lambda n, a: None))
+    mods = [{"name": "A", "active": enable}, {"name": "B", "active": True}]
+    win.engine.list_mods.return_value = mods
+
+    ModManagerWindow._after_mod_toggled(win, "other-game")
+    assert row.is_active is not enable
+    win._update_active_set_label.assert_not_called()
+
+    ModManagerWindow._after_mod_toggled(win, "cp")
+    assert win._filter_buttons["all"].get_label() == "All 2"
+    assert win._filter_buttons["on"].get_label() == ("On 2" if enable else "On 1")
+    assert win._filter_buttons["off"].get_label() == ("Off 0" if enable else "Off 1")
+    assert row.is_active is enable
+    win._mods_filter = "off"
+    assert ModManagerWindow._mods_filter_func(win, row) is not enable
+    win._update_active_set_label.assert_called_once_with(mods)
+
+
+def test_toggle_schedules_the_count_update(monkeypatch):
+    from lsmm.gui import window
+    win = MagicMock()
+    win._game_slug = "cp"
+    win.engine.has_load_order = False
+    calls = []
+    monkeypatch.setattr(window.GLib, "idle_add", lambda f, *a: calls.append((f, a)))
+    monkeypatch.setattr(window.threading, "Thread",
+                        lambda target, **_k: MagicMock(start=target))
+    window.ModManagerWindow._on_toggle_mod(win, "A", True)
+    win.engine.enable_mod.assert_called_once_with("A")
+    assert calls == [(win._after_mod_toggled, ("cp",))]
+
+
+def test_failed_toggle_is_reported_and_the_list_resynced(monkeypatch):
+    from lsmm.core.installer import ConflictError
+    from lsmm.gui import window
+    win = MagicMock()
+    win._game_slug = "cp"
+    win.engine.has_load_order = False
+    win.engine.enable_mod.side_effect = ConflictError([("a.archive", "Other"), ("b.archive", "Other")])
+    calls, reports = [], []
+    monkeypatch.setattr(window.GLib, "idle_add", lambda f, *a: calls.append((f, a)))
+    monkeypatch.setattr(window.threading, "Thread", lambda target, **_k: MagicMock(start=target))
+    monkeypatch.setattr(window, "report_failure", lambda *a: reports.append(a))
+    window.ModManagerWindow._on_toggle_mod(win, "A", True)
+    assert calls == [(win._after_mod_toggled, ("cp",))]
+    (_win, action, name, _exc, message), = reports
+    assert (action, name) == ("Enable", "A")
+    assert message == "Could not enable A: 2 file(s) belong to Other"
+
+
+def test_set_active_silently_moves_the_switch_without_a_toggle():
+    toggled = []
+    row = ModRow({"name": "A", "active": False}, lambda n, a: toggled.append((n, a)))
+    sw = _find(row, Gtk.Switch)
+    sw.set_active(True)
+    toggled.clear()
+    row.set_active_silently(False)
+    assert not sw.get_active() and not row.is_active
+    assert row._title.has_css_class("dim-label")
+    assert toggled == []
+    sw.set_active(True)
+    assert toggled == [("A", True)]
